@@ -1,0 +1,96 @@
+name: Changelog
+
+# Dates the [Unreleased] section once CI is green on a branch with a non-draft pull request.
+on:
+  # After CI. GitHub only fires this event for the workflow file present on the default branch.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  # When CI is already green and the pull request becomes ready, without any push.
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  actions: write
+  checks: read
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: changelog-${{ github.event.workflow_run.head_branch || github.head_ref }}
+
+jobs:
+  date-changelog:
+    name: Date the changelog
+    runs-on: ubuntu-24.04
+    # Only branches of this repository: the job runs their scripts with a write token.
+    if: >-
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'pull_request' &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    env:
+      BRANCH: ${{ github.event.workflow_run.head_branch || github.head_ref }}
+
+    steps:
+      - name: Checkout
+        if: startsWith(env.BRANCH, 'feat/') || startsWith(env.BRANCH, 'fix/') || startsWith(env.BRANCH, 'kc-fix/')
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH }}
+
+      - name: Date the changelog
+        if: startsWith(env.BRANCH, 'feat/') || startsWith(env.BRANCH, 'fix/') || startsWith(env.BRANCH, 'kc-fix/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |  # shell
+          # Date the changelog of a green branch with a ready pull request
+          conclusion=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$(git rev-parse HEAD)/check-runs" \
+            -f check_name="Build & Tests Results" --jq '.check_runs | sort_by(.completed_at) | last | .conclusion // ""')
+          if [[ "$conclusion" != "success" ]]; then
+            echo "CI is not green on the tip of $BRANCH - changelog left as is."
+            exit 0
+          fi
+
+          # The pull request of a fork's branch lives in the parent repository.
+          upstream=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.parent.full_name // .full_name')
+          ready=$(gh api -X GET "repos/$upstream/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" \
+            --jq '[.[] | select(.draft | not)] | length')
+          if [[ "$ready" == 0 ]]; then
+            echo "No ready pull request for $BRANCH - changelog left as is."
+            exit 0
+          fi
+
+          version=$(
+            grep -m1 -oE '<project-version>[0-9]+\.[0-9]+\.[0-9]+</project-version>' pom.xml |
+            grep -oE '[0-9]+\.[0-9]+\.[0-9]+'
+          )
+          # A section dated for a version that was never released goes to the current one.
+          latest=$(grep -m1 -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)
+          replaced=""
+          if [[ -n "$latest" && "$latest" != "$version" ]]; then
+            status=0
+            git ls-remote --exit-code --tags origin "refs/tags/v$latest" > /dev/null || status=$?
+            case "$status" in
+              0) ;;
+              2) replaced="$latest" ;;
+              *) echo "::error::Could not check tag v$latest (git exited with $status)."; exit "$status" ;;
+            esac
+          fi
+          scripts/date-changelog.sh "$version" $replaced
+
+          if git diff --quiet -- CHANGELOG.md; then
+            echo "Changelog already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          git commit -m "ci(versioning): date the changelog for $version"
+          git push origin "HEAD:$BRANCH"
+
+          # A push made with the workflow token does not start CI: run it on the new commit.
+          gh workflow run ci.yml --ref "$BRANCH"

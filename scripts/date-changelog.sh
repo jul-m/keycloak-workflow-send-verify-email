@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Moves the [Unreleased] entries of CHANGELOG.md into a dated section for the version about to
-# be released, and updates the link references. Run by ci.yml once the tests pass on a branch with a
+# be released, and updates the link references. Run by changelog.yml once CI is green on a branch with a
 # ready pull request, so the dated section is part of the merge that release.yml tags.
 #
 # Safe to run again: with nothing under [Unreleased], the file is left unchanged; entries added
