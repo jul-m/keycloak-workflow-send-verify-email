@@ -1,17 +1,19 @@
 version: 2
 updates:
   # Maven dependencies:
-  # - Keycloak major/minor bumps are ignored here because
-  #   .github/workflows/new-keycloak-version.yml already opens a tested PR.
-  # - Keycloak patch bumps stay enabled (no dedicated workflow yet).
-  # - This pom mainly checks compile/test API compatibility. CVE patching must
-  #   be done on the deployed Keycloak server, not via this extension jar.
+  # - All Keycloak updates are ignored: .github/workflows/new-keycloak-version.yml
+  #   handles new minor versions, and scripts/build-tests.sh only tests the .0
+  #   patch of each minor, so a patch bump would be merged untested.
+  # - Both patterns are needed: the two BOMs share the keycloak.version property.
+  # - Keycloak dependencies are not shipped in the jar. CVE patching must be done
+  #   on the deployed Keycloak server.
   - package-ecosystem: maven
     directory: "/"
     schedule:
       interval: weekly
     ignore:
       - dependency-name: "org.keycloak:*"
+      - dependency-name: "org.keycloak.testframework:*"
     groups:
       maven-dependencies:
         patterns:
