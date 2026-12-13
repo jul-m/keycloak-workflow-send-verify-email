@@ -8,7 +8,6 @@ on:
 
 permissions:
   actions: write
-  checks: read
   contents: read
 
 jobs:
@@ -34,19 +33,20 @@ jobs:
           BRANCH: ${{ github.head_ref }}
         run: |  # shell
           # Start CI on a green branch whose [Unreleased] section has entries
+          # A run still in progress may have looked for the pull request before it existed: wait for it.
+          run_id=$(gh run list --workflow ci.yml --branch "$BRANCH" --limit 1 --json databaseId --jq '.[0].databaseId // ""')
+          if [[ -n "$run_id" ]] && ! gh run watch "$run_id" --exit-status > /dev/null; then
+            echo "CI is not green on $BRANCH - nothing to start."
+            exit 0
+          fi
+
+          # That run may have committed to the branch.
+          git pull --ff-only
           if ! awk '/^## \[/ { inside = /^## \[Unreleased\]/; next }
                     /^\[[^]]+\]: / { inside = 0 }
                     inside && NF { found = 1 }
                     END { exit !found }' CHANGELOG.md; then
             echo "Nothing under [Unreleased]."
-            exit 0
-          fi
-
-          # Without a green check, CI is either still running, and dates the changelog itself, or red.
-          conclusion=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$(git rev-parse HEAD)/check-runs" \
-            -f check_name="Build & Tests Results" --jq '.check_runs | sort_by(.completed_at) | last | .conclusion // ""')
-          if [[ "$conclusion" != "success" ]]; then
-            echo "CI is not green on the tip of $BRANCH - nothing to start."
             exit 0
           fi
 
