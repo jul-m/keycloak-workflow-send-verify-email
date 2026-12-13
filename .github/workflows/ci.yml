@@ -7,6 +7,7 @@ on:
 permissions:
   checks: write
   contents: write
+  pull-requests: read
 
 jobs:
   build-tests:
@@ -73,9 +74,70 @@ jobs:
       - name: Check pom.xml / kc-versions.sh are in sync
         run: scripts/check-pom-kc-versions-sync.sh
 
+      # Dated before the tests and pushed after them: the pushed commit is exactly what passed.
+      - name: Date the changelog of a ready pull request
+        id: changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |  # shell
+          # Date the changelog of a branch with a non-draft pull request
+          branch="${HEAD_REF:-$REF_NAME}"
+          case "$branch" in
+            feat/*|fix/*|kc-fix/*) ;;
+            *) echo "Not a managed branch ($branch) - changelog left as is."; exit 0 ;;
+          esac
+
+          # The pull request of a fork's branch lives in the parent repository.
+          upstream=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.parent.full_name // .full_name')
+          ready=$(gh api -X GET "repos/$upstream/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$branch" \
+            --jq '[.[] | select(.draft | not)] | length')
+          if [[ "$ready" == 0 ]]; then
+            echo "No ready pull request for $branch - changelog left as is."
+            exit 0
+          fi
+
+          version=$(
+            grep -m1 -oE '<project-version>[0-9]+\.[0-9]+\.[0-9]+</project-version>' pom.xml |
+            grep -oE '[0-9]+\.[0-9]+\.[0-9]+'
+          )
+          # A section dated for a version that was never released goes to the current one.
+          latest=$(grep -m1 -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)
+          replaced=""
+          if [[ -n "$latest" && "$latest" != "$version" ]]; then
+            status=0
+            git ls-remote --exit-code --tags origin "refs/tags/v$latest" > /dev/null || status=$?
+            case "$status" in
+              0) ;;
+              2) replaced="$latest" ;;
+              *) echo "::error::Could not check tag v$latest (git exited with $status)."; exit "$status" ;;
+            esac
+          fi
+          scripts/date-changelog.sh "$version" $replaced
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
       - name: Build and test (unit + integration)
         id: build-tests
         run: scripts/build-tests.sh all
+
+      - name: Push the dated changelog
+        if: steps.changelog.outputs.version != ''
+        env:
+          VERSION: ${{ steps.changelog.outputs.version }}
+          BRANCH: ${{ steps.changelog.outputs.branch }}
+        run: |  # shell
+          # Push the dated changelog, now that the tests passed
+          if git diff --quiet -- CHANGELOG.md; then
+            echo "Changelog already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          git commit -m "ci(versioning): date the changelog for $VERSION"
+          git push origin "HEAD:$BRANCH"
 
       - name: Create check-runs
         if: always()
