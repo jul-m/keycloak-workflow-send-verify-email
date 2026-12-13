@@ -51,7 +51,7 @@
     </ciManagement>
 
     <properties>
-        <project-version>0.1.0</project-version>
+        <project-version>0.2.0</project-version>
         <!-- Full Keycloak patch version (keycloak-parent/keycloak-test-framework-bom must
              match, see docs/CONTRIBUTING.md). Its major.minor must match kc-versions.sh's max
              supported version - scripts/check-pom-kc-versions-sync.sh enforces this. -->
@@ -59,7 +59,7 @@
         <build-suffix>-SNAPSHOT</build-suffix>
         <!-- Literal default required by the test-framework's Quarkus resolver, see docs/CONTRIBUTING.md.
              This is the extension's own semver; it never encodes the Keycloak version (see scripts/kc-versions.sh). -->
-        <revision>0.1.0-SNAPSHOT</revision>
+        <revision>0.2.0-SNAPSHOT</revision>
         <maven.compiler.release>17</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <junit.version>6.1.3</junit.version>
