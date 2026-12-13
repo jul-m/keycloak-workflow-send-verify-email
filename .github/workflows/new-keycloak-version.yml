@@ -181,8 +181,8 @@ jobs:
           BRANCH: ${{ steps.branch.outputs.branch }}
         run: |  # shell
           {
-            echo "\`scripts/build-tests.sh $VERSION\` (real integration tests via Keycloak's"
-            echo "test-framework, not a smoke test) passed against Keycloak $VERSION using the"
+            echo "\`scripts/build-tests.sh <version>\` (real integration tests via Keycloak's"
+            echo "test-framework, not a smoke test) passed against Keycloak $VERSION_LABEL using the"
             echo "current \`main\` source, with no code changes."
             echo
             echo "This adds all candidates to \`scripts/kc-versions.sh\`, bumps \`pom.xml\` to the highest"

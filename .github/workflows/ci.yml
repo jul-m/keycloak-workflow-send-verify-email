@@ -66,7 +66,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -B "$branch"
           git add pom.xml README.md README.fr.md
-          git commit -m "ci(versionning): bump version to $expected"
+          git commit -m "ci(versioning): bump version to $expected"
           git push origin "$branch"
           echo "Bumped version from $actual to $expected and pushed to $branch."
 
@@ -82,7 +82,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |  # shell
-          # Create a check-run for the new Keycloak version test result
+          # Create a check-run reporting the build and test result
           CURRENT_SHA=$(git rev-parse HEAD)
           gh api -X POST /repos/${{ github.repository }}/check-runs \
             -F name="Build & Tests Results" -F head_sha=$CURRENT_SHA -F status=completed \

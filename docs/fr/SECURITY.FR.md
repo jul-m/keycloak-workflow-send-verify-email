@@ -1,6 +1,6 @@
 # Politique de sécurité
 
-*[English version](../SECURITY.md)*
+[English](../SECURITY.md) | **Français**
 
 ## Versions supportées
 

@@ -1,0 +1,31 @@
+# Invites newly created users with a custom message. The link carries required actions: the user
+# must set a password and verify their email address when following it.
+#
+# Apply with:
+#   curl -X POST "https://keycloak.example.com/admin/realms/myrealm/workflows" \
+#     -H "Authorization: Bearer $TOKEN" \
+#     -H "Content-Type: application/yaml" \
+#     --data-binary @example2.yml
+#
+# See ../../README.md for the full parameter and variable reference.
+name: Invite new users
+on: user-created
+steps:
+  - uses: send-verify-email
+    with:
+      link_actions:
+        - UPDATE_PASSWORD
+        - VERIFY_EMAIL
+      subject: Activate your ${realm.displayName} account
+      message: |-
+        <p>Dear ${user.firstName} ${user.lastName},</p>
+
+        <p>An account has been created for you on ${realm.displayName}.</p>
+
+        <p><a href="${link}">Activate your account</a> by setting your password and
+        confirming your email address.</p>
+
+        <p>
+           Best regards,<br/>
+           The ${realm.displayName} team
+        </p>

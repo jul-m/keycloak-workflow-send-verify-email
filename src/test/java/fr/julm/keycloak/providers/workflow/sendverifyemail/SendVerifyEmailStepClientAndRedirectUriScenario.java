@@ -6,6 +6,8 @@ import jakarta.mail.internet.MimeMessage;
 import jakarta.ws.rs.core.Response;
 
 import org.keycloak.representations.idm.ClientRepresentation;
+import org.keycloak.representations.workflows.WorkflowRepresentation;
+import org.keycloak.representations.workflows.WorkflowStepRepresentation;
 import org.keycloak.testframework.realm.ClientBuilder;
 import org.keycloak.testframework.realm.UserBuilder;
 import org.keycloak.testframework.util.ApiUtil;
@@ -20,9 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Tests {@code client_id} and {@code redirect_uri} handling, which the step delegates to
- * {@code UserResource.verifySendEmailParams} to stay aligned with the native Admin API. Validation failures there
- * (unknown client, disabled client, unregistered redirect URI) throw, which the workflow engine catches and logs -
- * so the observable behaviour from the test's point of view is simply "no email is sent".
+ * {@code UserResource.verifySendEmailParams} to stay aligned with the native Admin API. Static configuration
+ * errors are rejected when the workflow is created; templated redirect URIs are validated after substitution.
  *
  * <p>Abstract on purpose: it has no {@code @KeycloakIntegrationTest} of its own and cannot be instantiated, so it
  * is never picked up as a standalone test class. It only supplies {@code @Test} methods to the
@@ -67,17 +68,30 @@ public abstract class SendVerifyEmailStepClientAndRedirectUriScenario extends Ab
     }
 
     @Test
-    public void unknownClientIdPreventsEmailFromBeingSent() {
+    public void validatesTemplatedRedirectUriAfterSubstitution() throws Exception {
+        createClient("templated-client", "https://app.example.com/account*");
+
         createOnUserCreatedWorkflow(sendVerifyEmailStep()
-                .withConfig("client_id", "does-not-exist")
+                .withConfig("client_id", "templated-client")
+                .withConfig("redirect_uri", "https://app.example.com/${user.username}")
                 .build());
 
         realm.admin().users().create(UserBuilder.create()
-                .username("carol")
-                .email("carol@example.com")
+                .username("account")
+                .email("templated@example.com")
                 .build()).close();
 
-        assertNull(findEmailByRecipient("carol@example.com"));
+        MimeMessage message = findEmailByRecipient("templated@example.com");
+        assertNotNull(message);
+        Map<String, Object> claims = decodeJwtPayload(extractActionTokenJwt(message));
+        assertEquals("https://app.example.com/account", claims.get("reduri"));
+    }
+
+    @Test
+    public void rejectsUnknownClientWhenWorkflowIsCreated() {
+        assertWorkflowRejected(sendVerifyEmailStep()
+                .withConfig("client_id", "does-not-exist")
+                .build());
     }
 
     @Test
@@ -97,34 +111,29 @@ public abstract class SendVerifyEmailStepClientAndRedirectUriScenario extends Ab
     }
 
     @Test
-    public void redirectUriNotRegisteredOnClientPreventsEmailFromBeingSent() {
+    public void rejectsUnregisteredRedirectUriWhenWorkflowIsCreated() {
         createClient("strict-client", "https://app.example.com/allowed");
 
-        createOnUserCreatedWorkflow(sendVerifyEmailStep()
+        assertWorkflowRejected(sendVerifyEmailStep()
                 .withConfig("client_id", "strict-client")
                 .withConfig("redirect_uri", "https://evil.example.com/phish")
                 .build());
-
-        realm.admin().users().create(UserBuilder.create()
-                .username("erin")
-                .email("erin@example.com")
-                .build()).close();
-
-        assertNull(findEmailByRecipient("erin@example.com"));
     }
 
     @Test
-    public void redirectUriWithoutClientIdPreventsEmailFromBeingSent() {
-        createOnUserCreatedWorkflow(sendVerifyEmailStep()
+    public void rejectsRedirectUriWithoutClientIdWhenWorkflowIsCreated() {
+        assertWorkflowRejected(sendVerifyEmailStep()
                 .withConfig("redirect_uri", "https://app.example.com/account")
                 .build());
+    }
 
-        realm.admin().users().create(UserBuilder.create()
-                .username("frank")
-                .email("frank@example.com")
-                .build()).close();
-
-        assertNull(findEmailByRecipient("frank@example.com"));
+    private void assertWorkflowRejected(WorkflowStepRepresentation step) {
+        try (Response response = realm.admin().workflows().create(WorkflowRepresentation.withName("invalid")
+                .onEvent(USER_CREATED_EVENT)
+                .withSteps(step)
+                .build())) {
+            assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+        }
     }
 
     private String createClient(String clientId, String... redirectUris) {
