@@ -20,6 +20,7 @@ Docker n'est pas nécessaire pour développer en local. Les tests d'intégration
 - `scripts/kc-versions.sh` — source de vérité unique pour la plage de versions Keycloak supportées
 - `scripts/compute-next-version.sh` — calcule le prochain numéro de version sémantique de l'extension à partir de la dernière release publiée et d'un bump `minor`/`patch` ; utilisé par `ci.yml` sur les branches `feat/*`/`fix/*`/`kc-fix/*` (voir « Gestion des versions et releases » plus bas)
 - `scripts/render-readme-compat-table.sh` — régénère le tableau de compatibilité dans `README.md`/`README.fr.md` à partir de `scripts/kc-versions.sh`
+- `scripts/date-changelog.sh` — déplace les entrées `[Unreleased]` de `CHANGELOG.md` dans une section datée pour la prochaine version ; utilisé par `ci.yml` sur les mêmes branches
 - `scripts/check-pom-kc-versions-sync.sh` — échoue si la version de build de `pom.xml` diverge de la version maximale supportée dans `scripts/kc-versions.sh`
 - `docs/` — documentation de contribution et de sécurité (en anglais dans `docs/`, en français dans `docs/fr/`)
 - `docs/examples/` — définitions de workflow prêtes à poster, référencées depuis le README
@@ -110,7 +111,7 @@ Les releases sont déclenchées par la fusion d'une pull request depuis une bran
 | `fix/*` | patch (`X.Y.Z`) | Un correctif de bug |
 | `kc-fix/*` | patch (`X.Y.Z`) | La correction d'une incompatibilité Keycloak (voir « Ajouter le support d'une nouvelle version Keycloak » plus bas) |
 
-À chaque push sur une telle branche, `ci.yml` calcule la prochaine version à partir de la dernière release publiée (`scripts/compute-next-version.sh`) et la committe dans `pom.xml` (`project-version`/`revision`) — inutile d'incrémenter la version vous-même. La fusion de la PR déclenche ensuite `release.yml`, qui construit, tague et publie la release automatiquement, avec la version déjà committée par `ci.yml`.
+À chaque push sur une telle branche, `ci.yml` calcule la prochaine version à partir de la dernière release publiée (`scripts/compute-next-version.sh`) et la committe dans `pom.xml` (`project-version`/`revision`) — inutile d'incrémenter la version vous-même. Le même commit date le changelog (`scripts/date-changelog.sh`) : continuez d'écrire sous `[Unreleased]`, les push suivants fusionnent les nouvelles entrées dans la section de cette version. La date est celle du dernier de ces commits, pas celle de la publication. La fusion de la PR déclenche ensuite `release.yml`, qui construit, tague et publie la release automatiquement, avec la version déjà committée par `ci.yml`.
 
 Une branche `kc-support/*` (ouverte automatiquement par `new-keycloak-version.yml`, voir plus bas) fonctionne différemment : elle n'incrémente pas la version de l'extension et ne déclenche pas de release, puisqu'aucun code n'a changé — la fusionner ne fait qu'étendre la plage de compatibilité documentée sur les notes de la dernière release déjà publiée.
 

@@ -55,7 +55,20 @@ jobs:
           )
           scripts/render-readme-compat-table.sh
 
-          if [[ "$expected" == "$actual" ]] && git diff --quiet -- README.md README.fr.md; then
+          # A version dated on this branch and never released gives its changelog section to the new one.
+          replaced=""
+          if [[ "$expected" != "$actual" ]]; then
+            status=0
+            git ls-remote --exit-code --tags origin "refs/tags/v$actual" > /dev/null || status=$?
+            case "$status" in
+              0) ;;
+              2) replaced="$actual" ;;
+              *) echo "::error::Could not check tag v$actual (git exited with $status)."; exit "$status" ;;
+            esac
+          fi
+          scripts/date-changelog.sh "$expected" $replaced
+
+          if [[ "$expected" == "$actual" ]] && git diff --quiet -- README.md README.fr.md CHANGELOG.md; then
             echo "Version already up to date ($actual)."
             exit 0
           fi
@@ -65,10 +78,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -B "$branch"
-          git add pom.xml README.md README.fr.md
-          git commit -m "ci(versioning): bump version to $expected"
+          git add pom.xml README.md README.fr.md CHANGELOG.md
+          git commit -m "ci(versioning): prepare release $expected"
           git push origin "$branch"
-          echo "Bumped version from $actual to $expected and pushed to $branch."
+          echo "Prepared release $expected (was $actual) and pushed to $branch."
 
       - name: Check pom.xml / kc-versions.sh are in sync
         run: scripts/check-pom-kc-versions-sync.sh

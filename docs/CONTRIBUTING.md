@@ -20,6 +20,7 @@ Docker is not required for local development. Integration tests default to Keycl
 - `scripts/kc-versions.sh` — single source of truth for the supported Keycloak version range
 - `scripts/compute-next-version.sh` — prints the extension's next semver version from the latest published release plus a `minor`/`patch` bump; used by `ci.yml` on `feat/*`/`fix/*`/`kc-fix/*` branches (see "Versioning and releases" below)
 - `scripts/render-readme-compat-table.sh` — regenerates the compatibility table in `README.md`/`README.fr.md` from `scripts/kc-versions.sh`
+- `scripts/date-changelog.sh` — moves the `[Unreleased]` entries of `CHANGELOG.md` into a dated section for the next version; used by `ci.yml` on the same branches
 - `scripts/check-pom-kc-versions-sync.sh` — fails if `pom.xml`'s build version drifts from `scripts/kc-versions.sh`'s max supported version
 - `docs/` — contributor and security documentation (English in `docs/`, French in `docs/fr/`)
 - `docs/examples/` — ready-to-post workflow definitions referenced from the README
@@ -110,7 +111,7 @@ Releases are triggered by merging a pull request from a branch with one of these
 | `fix/*` | patch (`X.Y.Z`) | Bug fixes |
 | `kc-fix/*` | patch (`X.Y.Z`) | Fixing a Keycloak compatibility issue (see "Adding support for a new Keycloak version" below) |
 
-On each push to such a branch, `ci.yml` computes the next version from the latest published release (`scripts/compute-next-version.sh`) and commits it into `pom.xml`'s `project-version`/`revision` — you don't need to bump the version yourself. Merging the PR then triggers `release.yml`, which builds, tags and publishes the release automatically, using whatever version `ci.yml` already committed.
+On each push to such a branch, `ci.yml` computes the next version from the latest published release (`scripts/compute-next-version.sh`) and commits it into `pom.xml`'s `project-version`/`revision` — you don't need to bump the version yourself. The same commit dates the changelog (`scripts/date-changelog.sh`): keep writing under `[Unreleased]`, and later pushes merge new entries into that version's section. The date is the one of the latest such commit, not of the publication. Merging the PR then triggers `release.yml`, which builds, tags and publishes the release automatically, using whatever version `ci.yml` already committed.
 
 A `kc-support/*` branch (opened automatically by `new-keycloak-version.yml`, see below) is different: it doesn't bump the extension's version or trigger a release, since no code changed — merging it only extends the *already-published* latest release's documented compatibility range.
 

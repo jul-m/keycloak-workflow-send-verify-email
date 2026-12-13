@@ -11,6 +11,8 @@ the release notes, and in the [README compatibility table](README.md#compatibili
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - `link_actions` configuration parameter: a list of required actions (for example `UPDATE_PASSWORD`,
@@ -55,5 +57,6 @@ Initial release.
   the JAR and its checksum to GitHub Releases, and a scheduled workflow that validates newly released
   Keycloak versions against the already-published JAR without rebuilding it.
 
-[Unreleased]: https://github.com/jul-m/keycloak-workflow-send-verify-email/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jul-m/keycloak-workflow-send-verify-email/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jul-m/keycloak-workflow-send-verify-email/releases/tag/v0.2.0
 [0.1.0]: https://github.com/jul-m/keycloak-workflow-send-verify-email/releases/tag/v0.1.0
