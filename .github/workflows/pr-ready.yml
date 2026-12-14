@@ -1,4 +1,4 @@
-name: Changelog
+name: Pull request ready
 
 # Opening a pull request or marking it ready pushes nothing, so CI is started again here to date the
 # changelog. Pushes to an already ready pull request are handled by ci.yml alone.
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   run-ci:
-    name: Run CI to date the changelog
+    name: Run CI
     runs-on: ubuntu-24.04
     # A fork's pull_request run has a read-only token; the contributor's next push does the work.
     if: >-
