@@ -16,7 +16,7 @@ Docker is not required for local development. Integration tests default to Keycl
 - `src/main/java` — the workflow step provider and its factory (`SendVerifyEmailStepProvider`, `SendVerifyEmailStepProviderFactory`)
 - `src/main/resources/META-INF/services` — SPI registration file discovered by Keycloak at startup
 - `src/test/java` — unit tests (step metadata) and integration tests (`*IT.java`) built on Keycloak's official test-framework
-- `scripts/build-tests.sh` — builds and validates (`mvn clean verify`) the provider against one Keycloak version, or every supported version with `all`; defaults to the version already declared in `pom.xml`. Accepts versions not yet listed in `kc-versions.sh` too (prints a warning), which is how `new-keycloak-version.yml` tests candidate versions.
+- `scripts/build-tests.sh` — builds and tests the provider. Without an argument or with one version, it compiles and tests the sources against it; with `all`, it builds one JAR and tests that same file on every supported version; `--jar <file>` tests an existing JAR. Accepts versions not yet listed in `kc-versions.sh` too (prints a warning), which is how `new-keycloak-version.yml` tests candidate versions.
 - `scripts/kc-versions.sh` — single source of truth for the supported Keycloak version range
 - `scripts/compute-next-version.sh` — prints the extension's next semver version from the latest published release plus a `minor`/`patch` bump; used by `ci.yml` on `feat/*`/`fix/*`/`kc-fix/*` branches (see "Versioning and releases" below)
 - `scripts/render-readme-compat-table.sh` — regenerates the compatibility table in `README.md`/`README.fr.md` from `scripts/kc-versions.sh`
@@ -24,7 +24,7 @@ Docker is not required for local development. Integration tests default to Keycl
 - `scripts/check-pom-kc-versions-sync.sh` — fails if `pom.xml`'s build version drifts from `scripts/kc-versions.sh`'s max supported version
 - `docs/` — contributor and security documentation (English in `docs/`, French in `docs/fr/`)
 - `docs/examples/` — ready-to-post workflow definitions referenced from the README
-- `.github/workflows/` — CI, release, CodeQL, and `new-keycloak-version.yml` (scheduled detection of new Keycloak releases)
+- `.github/workflows/` — CI, release, CodeQL, `pr-ready.yml` (starts CI to date the changelog when a pull request becomes ready) and `new-keycloak-version.yml` (scheduled detection of new Keycloak releases)
 
 ## Building and testing
 
@@ -42,13 +42,19 @@ Without an argument, it validates against whatever `pom.xml` already declares (t
 bash scripts/build-tests.sh
 ```
 
-To validate against every Keycloak version listed in `scripts/kc-versions.sh` in one go — one `mvn clean verify` run per version, stopping at the first failure — pass `all`:
+The extension ships as a single JAR, so that file is what has to work everywhere. Pass `all` to build it once and test it on every Keycloak version listed in `scripts/kc-versions.sh`, stopping at the first failure:
 
 ```bash
 bash scripts/build-tests.sh all
 ```
 
-Under the hood this always runs `mvn clean verify`, which covers both unit and integration tests in a single run and starts a real Keycloak server through Keycloak's [official test-framework](https://github.com/keycloak/keycloak/tree/main/test-framework) (Admin API, realms/users/workflows, a fake SMTP server to capture emails). The server mode is controlled by the `KC_TEST_SERVER` environment variable and defaults to `distribution` (a real, unpacked Keycloak release run as an external process — see "Prerequisites" above). You can also invoke Maven directly and select `embedded` mode, which boots Keycloak inside the same JVM as the tests — useful for local debugging (see "VS Code" below):
+To test a JAR that is already built, a released one for instance, run the tests of the matching sources on it:
+
+```bash
+bash scripts/build-tests.sh --jar path/to/extension.jar 26.8
+```
+
+Every run covers both unit and integration tests (`mvn verify`) and starts a real Keycloak server through Keycloak's [official test-framework](https://github.com/keycloak/keycloak/tree/main/test-framework) (Admin API, realms/users/workflows, a fake SMTP server to capture emails). The server mode is controlled by the `KC_TEST_SERVER` environment variable and defaults to `distribution` (a real, unpacked Keycloak release run as an external process — see "Prerequisites" above). You can also invoke Maven directly and select `embedded` mode, which boots Keycloak inside the same JVM as the tests — useful for local debugging (see "VS Code" below):
 
 ```bash
 KC_TEST_SERVER=embedded mvn verify
@@ -113,7 +119,7 @@ Releases are triggered by merging a pull request from a branch with one of these
 
 On each push to such a branch, `ci.yml` computes the next version from the latest published release (`scripts/compute-next-version.sh`) and commits it into `pom.xml`'s `project-version`/`revision` — you don't need to bump the version yourself. When the pull request is not a draft, `ci.yml` also dates the changelog (`scripts/date-changelog.sh`) and pushes it only if the tests pass; `pr-ready.yml` starts that run when a pull request is opened or marked ready. So keep writing under `[Unreleased]`, and later pushes merge new entries into that version's section. Each of these runs also sets the section to the current UTC date: it is the date of the last run, not of the publication. For a pull request from a fork, this happens on your next push after the pull request is ready. Merging the PR then triggers `release.yml`, which builds, tags and publishes the release automatically, using whatever version `ci.yml` already committed. The release notes start with that version's `CHANGELOG.md` section, followed by GitHub's generated notes.
 
-A `kc-support/*` branch (opened automatically by `new-keycloak-version.yml`, see below) is different: it doesn't bump the extension's version or trigger a release, since no code changed — merging it only extends the *already-published* latest release's documented compatibility range.
+A `kc-support/*` branch (opened automatically by `new-keycloak-version.yml`, see below) is different: it doesn't bump the extension's version or trigger a release, since no code changed — the JAR of the *already-published* latest release was tested on the new versions, and merging it only extends that release's documented compatibility range.
 
 ### If you're contributing from a fork
 
@@ -121,21 +127,21 @@ A `kc-support/*` branch (opened automatically by `new-keycloak-version.yml`, see
 
 ## Adding support for a new Keycloak version
 
-`scripts/kc-versions.sh`'s `SUPPORTED_KC_VERSIONS` array is the single source of truth for the extension's Keycloak compatibility range — it must stay a contiguous list of minor versions (no gaps), and its last entry must always match `pom.xml`'s build version (`scripts/check-pom-kc-versions-sync.sh` enforces this in CI).
+`scripts/kc-versions.sh`'s `SUPPORTED_KC_VERSIONS` array is the single source of truth for the extension's Keycloak compatibility. It holds one entry per supported minor, as a full version: the latest patch of that minor that passed the tests (a patch release can break things, so each one is tested). The minors must stay contiguous (no gaps), and the last entry must equal `keycloak.version` in `pom.xml` (`scripts/check-pom-kc-versions-sync.sh` enforces this in CI). The README shows the range of minors.
 
-To extend the range with a newer version:
+To extend the range with a newer minor, or to move a minor to a newer patch:
 
-1. Bump `keycloak.version` in `pom.xml` to the new version's `.0` patch (e.g. `26.8.0`).
-2. Add the version to `SUPPORTED_KC_VERSIONS` in `scripts/kc-versions.sh` (append at the end).
+1. Add the full version to `SUPPORTED_KC_VERSIONS` in `scripts/kc-versions.sh` (e.g. `26.9.0`), replacing the entry of the same minor if there is one.
+2. Set `keycloak.version` in `pom.xml` to the last entry of that list.
 3. Run `bash scripts/build-tests.sh all` to validate every version now listed in `scripts/kc-versions.sh`, including the new one, and fix any API incompatibility.
 4. Run `bash scripts/render-readme-compat-table.sh` to refresh the compatibility table in `README.md`/`README.fr.md`.
 
 If a listed version becomes incompatible and can't be fixed with a change that still works across the whole range, remove it from `scripts/kc-versions.sh` instead — removing anything other than the lowest version means removing everything below it too, to keep the list gap-free. Users on a removed version need to stay on a previous extension release or upgrade Keycloak.
 
-New Keycloak releases beyond the current max are normally detected automatically by `.github/workflows/new-keycloak-version.yml` (scheduled daily, or triggered manually via `workflow_dispatch`, optionally forcing `keycloak_version`). It collects all newly published stable minor versions, deduplicates patch releases, and runs the same real integration-test suite described above (`scripts/build-tests.sh <version>`) against each candidate in ascending order — not a smoke test. Testing continues after a failure, with per-version results in the run summary. It opens one pull request for the whole batch rather than pushing to `main` directly:
+New Keycloak releases are normally detected automatically by `.github/workflows/new-keycloak-version.yml` (scheduled daily, or triggered manually via `workflow_dispatch`, optionally forcing `keycloak_version` to a minor or a full version). The candidates are the latest patch of each supported minor when it is newer than the tested one, and the latest patch of each newer minor. It runs the real integration-test suite against each candidate — not a smoke test — twice: on the JAR of the latest release, with the tests of its tag, then on the `main` sources. Testing continues after a failure, with per-version results in the run summary. It opens one pull request for the whole batch rather than pushing to `main` directly:
 
-- **All tests pass** — opens a PR from a `kc-support/<highest-candidate>` branch that bumps `pom.xml` to the highest supported minor's `.0` patch, adds all candidates to `scripts/kc-versions.sh` without duplicates, and refreshes both READMEs; no code changes. Merging it only extends the compatibility range documented on the *already-published* latest release's notes — no rebuild, no new release, since the current code already works on those versions.
-- **Any test fails** — opens a draft PR from a `kc-fix/<highest-candidate>` branch with the same version-list bump, plus a tracking issue listing all failing versions that the PR closes on merge. CI on that branch is expected to stay red until someone actually fixes the incompatibilities (a runtime-reflection workaround if only a method signature changed, or narrowing the supported range while keeping it contiguous — see "If a listed version becomes incompatible" above). Because merging it is a real code change, it's versioned and released exactly like a `fix/*` branch (see "Versioning and releases" above) — no bespoke version math.
+- **All tests pass** — opens a PR from a `kc-support/<candidates>` branch that records the candidates in `scripts/kc-versions.sh`, sets `pom.xml` to its last entry and refreshes both READMEs; no code changes. Merging it only updates the compatibility range on the *already-published* latest release's notes — no rebuild, no new release, since the published JAR passed on those versions.
+- **Any test fails** — opens a draft PR from a `kc-fix/<candidates>` branch with the same version-list update, plus a tracking issue listing all failing versions that the PR closes on merge. The check on that branch stays red until CI passes on it: fix the incompatibilities (a runtime-reflection workaround if only a method signature changed, or narrowing the supported range while keeping it contiguous — see "If a listed version becomes incompatible" above), or, if only the published JAR failed, just run CI on the branch so that a new release is prepared. Because merging it is a real code change, it's versioned and released exactly like a `fix/*` branch (see "Versioning and releases" above) — no bespoke version math.
 
 The passing path has been exercised for real (Keycloak 26.8 was added this way). The failing path (`kc-fix/*` branch and tracking issue) has not yet run against an actual incompatible release: review its output carefully the first time it does.
 

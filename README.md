@@ -135,11 +135,11 @@ To confirm the step is registered, check that `send-verify-email` is listed unde
 The table is generated from [`scripts/kc-versions.sh`](scripts/kc-versions.sh), the single source of
 truth for the supported range:
 
-- Every listed Keycloak version is built and tested against a real Keycloak server before each
-  release, and each GitHub release states the range it was validated against.
-- New Keycloak releases are detected automatically, run through the same integration tests (see
-  [`new-keycloak-version.yml`](.github/workflows/new-keycloak-version.yml)), and added to the range
-  through a reviewed pull request.
+- The released JAR itself is tested against a real Keycloak server of every listed version before
+  each release, and each GitHub release states the range it was validated against.
+- New Keycloak releases, patch releases included, are detected automatically, run through the same
+  integration tests (see [`new-keycloak-version.yml`](.github/workflows/new-keycloak-version.yml)),
+  and recorded through a reviewed pull request.
 
 ## Quick start
 

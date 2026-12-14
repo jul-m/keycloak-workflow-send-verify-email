@@ -2,8 +2,8 @@ version: 2
 updates:
   # Maven dependencies:
   # - All Keycloak updates are ignored: .github/workflows/new-keycloak-version.yml
-  #   handles new minor versions, and scripts/build-tests.sh only tests the .0
-  #   patch of each minor, so a patch bump would be merged untested.
+  #   tests new patches and minors, including patches of older supported minors,
+  #   against the released JAR.
   # - Both patterns are needed: the two BOMs share the keycloak.version property.
   # - Keycloak dependencies are not shipped in the jar. CVE patching must be done
   #   on the deployed Keycloak server.

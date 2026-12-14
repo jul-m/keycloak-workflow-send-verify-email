@@ -1,29 +1,39 @@
 #!/bin/bash
 #
-# Builds and validates the extension against a given Keycloak minor version.
+# Builds and validates the extension against Keycloak.
 #
-# Usage: build-tests.sh [keycloak-minor-version|all] [maven-args...]
-#   keycloak-minor-version - e.g. "26.5". Defaults to whatever pom.xml already declares
-#                            (the build version, i.e. the latest entry in kc-versions.sh).
-#                            Versions not (yet) listed in kc-versions.sh are accepted too
-#                            (e.g. to try a brand-new Keycloak release as a candidate) -
-#                            a warning is printed, but the build still runs.
-#   all                     - validates against every version listed in kc-versions.sh, one
-#                             `mvn clean verify` run per version, stopping at the first
-#                             failure (same validation .github/workflows/release.yml runs
-#                             before a release).
-#   maven-args              - extra arguments passed through to Maven as-is, e.g.
+# Usage: build-tests.sh [--jar <file>] [keycloak-version|all] [maven-args...]
+#   (none)                 - `mvn clean verify` against the Keycloak version pom.xml declares.
+#   keycloak-version       - "26.5" (the patch listed in kc-versions.sh, else .0) or a full "26.5.3":
+#                            compiles the sources against that version and tests them. Versions not
+#                            listed are accepted, to try a new Keycloak release as a candidate.
+#   all                    - builds the JAR once, then runs the whole test suite with that same file
+#                            on every patch listed in kc-versions.sh, stopping at the first
+#                            failure. target/ ends up holding the tested JAR, which is the one
+#                            release.yml publishes.
+#   --jar <file>           - tests an already built JAR (e.g. a released one) instead of building
+#                            one, on the given version or on all of them.
+#   maven-args             - extra arguments passed through to Maven as-is, e.g.
 #                             -Dproject-version=0.2.0 -Drevision=0.2.0 (or 0.2.0-rc.1 for a
 #                             pre-release)
 #
-# Always runs `mvn clean verify` (unit + integration tests) against a single Keycloak
-# version, except with "all" which runs it once per version listed in
-# scripts/kc-versions.sh.
+# Keycloak's test-framework starts the server. To run it on a JAR, the JAR's classes are put in
+# target/classes and the main sources are not compiled.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+JAR=""
+if [[ "${1:-}" == "--jar" ]]; then
+	if [[ ! -f "${2:-}" ]]; then
+		echo "--jar needs an existing file, got: '${2:-}'" >&2
+		exit 2
+	fi
+	JAR="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+	shift 2
+fi
 cd "$REPO_ROOT"
 
 VERSION="${1:-}"
@@ -32,34 +42,75 @@ if (( $# > 1 )); then
 	MAVEN_ARGS=("${@:2}")
 fi
 
-if [[ "$VERSION" == "all" ]]; then
-	while IFS= read -r kc_version; do
-		echo "== Building and testing against Keycloak $kc_version =="
-		"$SCRIPT_DIR/build-tests.sh" "$kc_version" ${MAVEN_ARGS[@]+"${MAVEN_ARGS[@]}"}
-	done < <("$SCRIPT_DIR/kc-versions.sh" list)
+# "${MAVEN_ARGS[@]+...}" keeps an empty array usable with `set -u` on the bash 3.2 of macOS.
+maven() {
+	mvn --batch-mode --no-transfer-progress "$@" ${MAVEN_ARGS[@]+"${MAVEN_ARGS[@]}"}
+}
+
+if [[ -n "$VERSION" && "$VERSION" != "all" && ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+	echo "Invalid Keycloak version: $VERSION (expected format: XX.Y, XX.Y.Z or \"all\")" >&2
+	exit 2
+fi
+if [[ -n "$JAR" && -z "$VERSION" ]]; then
+	echo "--jar needs a Keycloak version or \"all\"" >&2
+	exit 2
+fi
+
+if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+	listed="$("$SCRIPT_DIR/kc-versions.sh" patch "$VERSION")"
+	if [[ -z "$listed" ]]; then
+		echo "Warning: Keycloak $VERSION is not listed in kc-versions.sh - testing $VERSION.0 as a candidate." >&2
+	fi
+	# The .0 patch is the first release of a minor, so it always exists.
+	VERSION="${listed:-$VERSION.0}"
+fi
+
+if [[ -z "$JAR" && "$VERSION" != "all" ]]; then
+	if [[ -z "$VERSION" ]]; then
+		maven clean verify
+	else
+		maven clean verify -Dkeycloak.version="$VERSION"
+	fi
 	exit 0
 fi
 
-MAVEN_OPTIONS=()
-if [[ -n "$VERSION" ]]; then
-	if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-		echo "Invalid Keycloak version: $VERSION (expected format: XX.Y, or \"all\")" >&2
-		exit 2
-	fi
-	if ! "$SCRIPT_DIR/kc-versions.sh" list | grep -qx "$VERSION"; then
-		echo "Warning: Keycloak $VERSION is not listed in kc-versions.sh's SUPPORTED_KC_VERSIONS - testing it as a candidate version." >&2
-	fi
-	# Validates against the .0 patch of the given minor - kc-versions.sh only tracks minors,
-	# and the .0 release is always the first one to exist for a given minor.
-	MAVEN_OPTIONS=(-Dkeycloak.version="${VERSION}.0")
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+mkdir "$WORK_DIR/jar" "$WORK_DIR/content"
+
+built_here=false
+if [[ -z "$JAR" ]]; then
+	echo "== Building the JAR =="
+	maven --quiet clean package -DskipTests
+	JAR="$(echo target/*.jar)"
+	built_here=true
+fi
+cp "$JAR" "$WORK_DIR/jar/"
+JAR="$WORK_DIR/jar/$(basename "$JAR")"
+unzip -q "$JAR" -d "$WORK_DIR/content"
+
+versions="$VERSION"
+if [[ "$VERSION" == "all" ]]; then
+	versions="$("$SCRIPT_DIR/kc-versions.sh" patches)"
 fi
 
-MAVEN_CMD=(mvn --batch-mode --no-transfer-progress clean verify)
-if (( ${#MAVEN_OPTIONS[@]} > 0 )); then
-	MAVEN_CMD+=("${MAVEN_OPTIONS[@]}")
-fi
-if (( ${#MAVEN_ARGS[@]} > 0 )); then
-	MAVEN_CMD+=("${MAVEN_ARGS[@]}")
-fi
+for kc_version in $versions; do
+	echo "== Testing $(basename "$JAR") on Keycloak $kc_version =="
+	maven --quiet clean
+	mkdir -p target/classes
+	cp -R "$WORK_DIR/content/." target/classes/
+	maven verify -Dkeycloak.version="$kc_version" -Dmaven.main.skip=true -Dmaven.resources.skip=true
 
-"${MAVEN_CMD[@]}"
+	# Fails if the build replaced any file of the JAR, so that what passed is what was given.
+	while IFS= read -r file; do
+		if ! cmp -s "$WORK_DIR/content/$file" "target/classes/$file"; then
+			echo "The tests did not run on the given JAR: target/classes/$file differs." >&2
+			exit 1
+		fi
+	done < <(cd "$WORK_DIR/content" && find . -type f \( -name '*.class' -o -path './META-INF/services/*' \))
+done
+
+# The last run repackaged the JAR: put back the very file that was tested.
+if [[ "$built_here" == true ]]; then
+	cp "$JAR" target/
+fi
