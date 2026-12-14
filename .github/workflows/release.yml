@@ -102,9 +102,25 @@ jobs:
           notes_file="$(mktemp)"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+          # This version's CHANGELOG.md section, with wrapped lines rejoined; empty for a pre-release.
+          changes=""
+          if [[ -z "${{ steps.version.outputs.prerelease }}" ]]; then
+            changes=$(awk -v title="## [${{ steps.version.outputs.version }}]" '
+              index($0, title) == 1 { inside = 1; next }
+              /^## \[/ || /^\[[^]]+\]: / { inside = 0 }
+              !inside || (!seen && !NF) { next }
+              /^ +[^ *-]/ { sub(/^ +/, " "); line = line $0; next }
+              { if (seen) print line; line = $0; seen = 1 }
+              END { if (seen) print line }
+            ' CHANGELOG.md)
+          fi
+
           {
             echo "**Supported Keycloak versions:** $range"
             echo ""
+            if [[ -n "$changes" ]]; then
+              printf '%s\n\n' "$changes"
+            fi
           } > "$notes_file"
 
           gh release create "$tag" "$jar" \
