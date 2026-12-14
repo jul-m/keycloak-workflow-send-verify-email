@@ -2,8 +2,8 @@
 #
 # Regenerates the Keycloak compatibility table in README.md/README.fr.md from
 # scripts/kc-versions.sh, between the <!-- kc-compat:start --> / <!-- kc-compat:end -->
-# markers. Run after kc-versions.sh changes (release.yml, new-keycloak-version.yml) so
-# the README never drifts out of sync with the actual supported range.
+# markers. Run by ci.yml on managed branches and by new-keycloak-version.yml, so the
+# README never drifts out of sync with the actual supported range.
 #
 # Usage: render-readme-compat-table.sh
 
