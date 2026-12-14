@@ -11,7 +11,7 @@ the release notes, and in the [README compatibility table](README.md#compatibili
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-13
+## [0.2.0] - 2026-12-14
 
 ### Added
 
