@@ -4,8 +4,8 @@
 # be released, and updates the link references. Run by ci.yml on a branch with a ready pull request, and
 # pushed only if the tests pass, so the dated section is part of the merge that release.yml tags.
 #
-# Safe to run again: with nothing under [Unreleased], the file is left unchanged; entries added
-# after a first run are merged into the existing section, which takes the new date.
+# Safe to run again: the version's section takes the current UTC date and the entries added since
+# the previous run, so a second run on the same day leaves the file unchanged.
 #
 # Usage: date-changelog.sh <version> [replaced-version]
 #   version          - e.g. 0.2.0
@@ -78,6 +78,8 @@ if pending:
     else:
         sections.insert(1, [f"## [{version}] - {today}", pending])
     sections[0][1] = ""
+elif current:
+    current[0] = f"## [{version}] - {today}"
 
 if find(version):
     base = re.search(r"^\[Unreleased\]: (\S+)/compare/", links, re.MULTILINE)

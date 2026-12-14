@@ -32,7 +32,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.head_ref }}
         run: |  # shell
-          # Start CI on a green branch whose [Unreleased] section has entries
+          # Start CI on a green branch whose changelog needs new entries or a new date
           # A run still in progress may have looked for the pull request before it existed: wait for it.
           run_id=$(gh run list --workflow ci.yml --branch "$BRANCH" --limit 1 --json databaseId --jq '.[0].databaseId // ""')
           if [[ -n "$run_id" ]] && ! gh run watch "$run_id" --exit-status > /dev/null; then
@@ -42,11 +42,13 @@ jobs:
 
           # That run may have committed to the branch.
           git pull --ff-only
-          if ! awk '/^## \[/ { inside = /^## \[Unreleased\]/; next }
-                    /^\[[^]]+\]: / { inside = 0 }
-                    inside && NF { found = 1 }
-                    END { exit !found }' CHANGELOG.md; then
-            echo "Nothing under [Unreleased]."
+          version=$(
+            grep -m1 -oE '<project-version>[0-9]+\.[0-9]+\.[0-9]+</project-version>' pom.xml |
+            grep -oE '[0-9]+\.[0-9]+\.[0-9]+'
+          )
+          scripts/date-changelog.sh "$version"
+          if git diff --quiet -- CHANGELOG.md; then
+            echo "Changelog already up to date."
             exit 0
           fi
 
