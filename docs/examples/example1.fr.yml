@@ -14,7 +14,7 @@ steps:
   - uses: send-verify-email
     with:
       message: |-
-        <p>Bonjour ${user.firstName} ${user.lastName}, </p>
+        <p>Bonjour ${user.firstName} ${user.lastName},</p>
 
         <p>Bienvenue sur ${realm.displayName} !</p>
 

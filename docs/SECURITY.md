@@ -1,6 +1,6 @@
 # Security Policy
 
-*[Version française](fr/SECURITY.FR.md)*
+**English** | [Français](fr/SECURITY.FR.md)
 
 ## Supported Versions
 

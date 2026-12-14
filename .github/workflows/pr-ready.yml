@@ -1,0 +1,55 @@
+name: Pull request ready
+
+# Opening a pull request or marking it ready pushes nothing, so CI is started again here to date the
+# changelog. Pushes to an already ready pull request are handled by ci.yml alone.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  run-ci:
+    name: Run CI
+    runs-on: ubuntu-24.04
+    # A fork's pull_request run has a read-only token; the contributor's next push does the work.
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (startsWith(github.head_ref, 'feat/') || startsWith(github.head_ref, 'fix/') ||
+      startsWith(github.head_ref, 'kc-fix/'))
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+
+      - name: Run CI if the changelog has entries to date
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |  # shell
+          # Start CI on a green branch whose changelog needs new entries or a new date
+          # A run still in progress may have looked for the pull request before it existed: wait for it.
+          run_id=$(gh run list --workflow ci.yml --branch "$BRANCH" --limit 1 --json databaseId --jq '.[0].databaseId // ""')
+          if [[ -n "$run_id" ]] && ! gh run watch "$run_id" --exit-status > /dev/null; then
+            echo "CI is not green on $BRANCH - nothing to start."
+            exit 0
+          fi
+
+          # That run may have committed to the branch.
+          git pull --ff-only
+          version=$(
+            grep -m1 -oE '<project-version>[0-9]+\.[0-9]+\.[0-9]+</project-version>' pom.xml |
+            grep -oE '[0-9]+\.[0-9]+\.[0-9]+'
+          )
+          scripts/date-changelog.sh "$version"
+          if git diff --quiet -- CHANGELOG.md; then
+            echo "Changelog already up to date."
+            exit 0
+          fi
+
+          gh workflow run ci.yml --ref "$BRANCH"

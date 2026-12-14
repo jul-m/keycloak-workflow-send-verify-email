@@ -13,7 +13,7 @@ steps:
   - uses: send-verify-email
     with:
       message: |-
-        <p>Dear ${user.firstName} ${user.lastName}, </p>
+        <p>Dear ${user.firstName} ${user.lastName},</p>
 
         <p>Welcome to ${realm.displayName}!</p>
 
@@ -21,5 +21,5 @@ steps:
 
         <p>
            Best regards,<br/>
-           ${realm.displayName} Team
+           The ${realm.displayName} team
         </p>

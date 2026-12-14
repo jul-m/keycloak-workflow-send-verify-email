@@ -1,13 +1,13 @@
 # Contributing
 
-*[Version française](fr/CONTRIBUTING.FR.md)*
+**English** | [Français](fr/CONTRIBUTING.FR.md)
 
-Thanks for considering a contribution to this project. This document covers the local setup, coding conventions, and the pull request process.
+Thank you for considering a contribution to this project. This document covers the local setup, the test structure, coding conventions, versioning, and the pull request process.
 
 ## Prerequisites
 
 - Java 17 (JDK)
-- Maven (or use the `mvn` wrapper already resolved by your environment)
+- Maven 3.9 or later
 
 Docker is not required for local development. Integration tests default to Keycloak's `distribution` mode, which downloads and unpacks a real Keycloak release and runs it as a plain external process — no container involved, and none is used in CI either (see "Adding support for a new Keycloak version" below).
 
@@ -15,11 +15,12 @@ Docker is not required for local development. Integration tests default to Keycl
 
 - `src/main/java` — the workflow step provider and its factory (`SendVerifyEmailStepProvider`, `SendVerifyEmailStepProviderFactory`)
 - `src/main/resources/META-INF/services` — SPI registration file discovered by Keycloak at startup
-- `src/test/java` — unit test (step metadata) and integration tests (`*IT.java`) built on Keycloak's official test-framework
+- `src/test/java` — unit tests (step metadata) and integration tests (`*IT.java`) built on Keycloak's official test-framework
 - `scripts/build-tests.sh` — builds and validates (`mvn clean verify`) the provider against one Keycloak version, or every supported version with `all`; defaults to the version already declared in `pom.xml`. Accepts versions not yet listed in `kc-versions.sh` too (prints a warning), which is how `new-keycloak-version.yml` tests candidate versions.
 - `scripts/kc-versions.sh` — single source of truth for the supported Keycloak version range
 - `scripts/compute-next-version.sh` — prints the extension's next semver version from the latest published release plus a `minor`/`patch` bump; used by `ci.yml` on `feat/*`/`fix/*`/`kc-fix/*` branches (see "Versioning and releases" below)
 - `scripts/render-readme-compat-table.sh` — regenerates the compatibility table in `README.md`/`README.fr.md` from `scripts/kc-versions.sh`
+- `scripts/date-changelog.sh` — moves the `[Unreleased]` entries of `CHANGELOG.md` into a dated section for the next version; used by `ci.yml` on branches with a ready pull request
 - `scripts/check-pom-kc-versions-sync.sh` — fails if `pom.xml`'s build version drifts from `scripts/kc-versions.sh`'s max supported version
 - `docs/` — contributor and security documentation (English in `docs/`, French in `docs/fr/`)
 - `docs/examples/` — ready-to-post workflow definitions referenced from the README
@@ -53,13 +54,15 @@ Under the hood this always runs `mvn clean verify`, which covers both unit and i
 KC_TEST_SERVER=embedded mvn verify
 ```
 
-Before opening a pull request, make sure `mvn verify` passes locally. The `revision` property in `pom.xml` must stay a plain literal (no `${...}` placeholder) — the test-framework's own Maven resolver requires it; the release workflow passes `-Dproject-version=...`/`-Drevision=...` explicitly instead.
+Before opening a pull request, make sure `mvn verify` passes locally. CI then runs `scripts/build-tests.sh all` on every push, so a change must pass on every supported Keycloak version, not only the most recent one.
+
+The `revision` property in `pom.xml` must stay a plain literal (no `${...}` placeholder) — the test-framework's own Maven resolver requires it; the release workflow passes `-Dproject-version=...`/`-Drevision=...` explicitly instead.
 
 ### Test structure
 
 All scenarios for the `send-verify-email` step live under `src/test/java/.../sendverifyemail/`:
 
-- `SendVerifyEmailStep*Scenario.java` — one `abstract` class per scenario (default mode, custom message, client/redirect URI, reset-email-verification, user eligibility, scheduling), holding the actual `@Test` methods and assertions.
+- `SendVerifyEmailStep*Scenario.java` — one `abstract` class per scenario (default mode, custom message, client/redirect URI, reset-email-verification, link actions, user eligibility, scheduling), holding the actual `@Test` methods and assertions.
 - `SendVerifyEmailStepIT.java` — the only class Maven/an IDE actually run. It wraps each scenario as a `@Nested @KeycloakIntegrationTest` subclass, with every `@Test` method redeclared as a one-line `@Override` calling `super.xxx()`.
 
 Follow this pattern for new scenarios: add a `*Scenario.java` file, then wire it into `SendVerifyEmailStepIT.java`. Two rules matter and are easy to get wrong:
@@ -68,7 +71,7 @@ Follow this pattern for new scenarios: add a `*Scenario.java` file, then wire it
 
 ### VS Code
 
-`.vscode/settings.json` offers two `java.test.config` profiles: `tests-fast` (`distribution` mode, default) and `tests-with-debug` (`embedded` mode, for stepping through provider code with a debugger). Three gotchas:
+The versioned `.vscode/settings.json` provides two `java.test.config` profiles for the Testing panel: `tests-fast` (`distribution` mode) and `tests-with-debug` (`embedded` mode, for stepping through provider code with a debugger). Three pitfalls to be aware of:
 
 - **Orphaned Keycloak process**: if a `tests-fast` run is killed mid-way (Stop button, debugger disconnect), the external Keycloak process can be left holding port 8080. Fix: `lsof -nP -iTCP:8080 -sTCP:LISTEN` then `kill <pid>`.
 - **`KC_TEST_SERVER_REUSE` is broken on macOS** — don't use it. macOS's built-in `fuser` doesn't support the `-n tcp` syntax the test-framework relies on to check for a reusable server.
@@ -108,13 +111,13 @@ Releases are triggered by merging a pull request from a branch with one of these
 | `fix/*` | patch (`X.Y.Z`) | Bug fixes |
 | `kc-fix/*` | patch (`X.Y.Z`) | Fixing a Keycloak compatibility issue (see "Adding support for a new Keycloak version" below) |
 
-`ci.yml` computes the next version from the latest published release (`scripts/compute-next-version.sh`) and commits it into `pom.xml`'s `project-version`/`revision` — you don't need to bump the version yourself. Merging the PR then triggers `release.yml`, which builds, tags and publishes the release automatically, using whatever version `ci.yml` already committed.
+On each push to such a branch, `ci.yml` computes the next version from the latest published release (`scripts/compute-next-version.sh`) and commits it into `pom.xml`'s `project-version`/`revision` — you don't need to bump the version yourself. When the pull request is not a draft, `ci.yml` also dates the changelog (`scripts/date-changelog.sh`) and pushes it only if the tests pass; `pr-ready.yml` starts that run when a pull request is opened or marked ready. So keep writing under `[Unreleased]`, and later pushes merge new entries into that version's section. Each of these runs also sets the section to the current UTC date: it is the date of the last run, not of the publication. For a pull request from a fork, this happens on your next push after the pull request is ready. Merging the PR then triggers `release.yml`, which builds, tags and publishes the release automatically, using whatever version `ci.yml` already committed. The release notes start with that version's `CHANGELOG.md` section, followed by GitHub's generated notes.
 
 A `kc-support/*` branch (opened automatically by `new-keycloak-version.yml`, see below) is different: it doesn't bump the extension's version or trigger a release, since no code changed — merging it only extends the *already-published* latest release's documented compatibility range.
 
 ### If you're contributing from a fork
 
-`ci.yml` commits the version bump directly onto your branch — which needs write access GitHub denies to checks running on a pull request from a fork. Only `ci.yml` needs to run on your fork to unblock this (the repository's other workflows don't apply to forks): enable Actions there if it isn't already (**Settings → Actions**, or the banner offered the first time you open the Actions tab). Once enabled, each push to your branch triggers `ci.yml` there with full write access, which commits the version bump for you. If the check here fails saying the branch is out of date, that's exactly the signal to let `ci.yml` run on your fork, then push again.
+`ci.yml` runs on `push`, in the repository that owns the branch: a branch pushed to a fork is built, tested and version-bumped by the fork's own Actions, not by this repository. Enable Actions on your fork if it isn't already (**Settings → Actions**, or the banner offered the first time you open the Actions tab). Each push to your `feat/*` or `fix/*` branch then triggers `ci.yml` there, which commits the version bump onto your branch and runs the full test suite. Pull the bump commit before pushing again, and only `ci.yml` needs to run on your fork: the repository's other workflows don't apply to it.
 
 ## Adding support for a new Keycloak version
 
@@ -129,20 +132,21 @@ To extend the range with a newer version:
 
 If a listed version becomes incompatible and can't be fixed with a change that still works across the whole range, remove it from `scripts/kc-versions.sh` instead — removing anything other than the lowest version means removing everything below it too, to keep the list gap-free. Users on a removed version need to stay on a previous extension release or upgrade Keycloak.
 
-New Keycloak releases beyond the current max are normally detected automatically by `.github/workflows/new-keycloak-version.yml` (scheduled weekly, or triggered manually via `workflow_dispatch`, optionally forcing `keycloak_version`). It collects all newly published stable minor versions, deduplicates patch releases, and runs the same real integration-test suite described above (`scripts/build-tests.sh <version>`) against each candidate in ascending order — not a smoke test. Testing continues after a failure, with per-version results in the run summary. It opens one pull request for the whole batch rather than pushing to `main` directly:
+New Keycloak releases beyond the current max are normally detected automatically by `.github/workflows/new-keycloak-version.yml` (scheduled daily, or triggered manually via `workflow_dispatch`, optionally forcing `keycloak_version`). It collects all newly published stable minor versions, deduplicates patch releases, and runs the same real integration-test suite described above (`scripts/build-tests.sh <version>`) against each candidate in ascending order — not a smoke test. Testing continues after a failure, with per-version results in the run summary. It opens one pull request for the whole batch rather than pushing to `main` directly:
 
 - **All tests pass** — opens a PR from a `kc-support/<highest-candidate>` branch that bumps `pom.xml` to the highest supported minor's `.0` patch, adds all candidates to `scripts/kc-versions.sh` without duplicates, and refreshes both READMEs; no code changes. Merging it only extends the compatibility range documented on the *already-published* latest release's notes — no rebuild, no new release, since the current code already works on those versions.
 - **Any test fails** — opens a draft PR from a `kc-fix/<highest-candidate>` branch with the same version-list bump, plus a tracking issue listing all failing versions that the PR closes on merge. CI on that branch is expected to stay red until someone actually fixes the incompatibilities (a runtime-reflection workaround if only a method signature changed, or narrowing the supported range while keeping it contiguous — see "If a listed version becomes incompatible" above). Because merging it is a real code change, it's versioned and released exactly like a `fix/*` branch (see "Versioning and releases" above) — no bespoke version math.
 
-That workflow has not yet been exercised end-to-end against a real new Keycloak minor version: until it has, trigger it manually via `workflow_dispatch` and check its output before relying on it.
+The passing path has been exercised for real (Keycloak 26.8 was added this way). The failing path (`kc-fix/*` branch and tracking issue) has not yet run against an actual incompatible release: review its output carefully the first time it does.
 
 ## Pull requests
 
 1. Fork the repository and create a branch from `main`, named `feat/<short-description>` or `fix/<short-description>` depending on the change (see "Versioning and releases" above).
 2. Make your change, with tests covering new behavior.
-3. Make sure `mvn verify` passes (covers both unit and integration tests), and that CI is green.
-4. Open a pull request describing the change and its motivation. Link any related issue.
-5. Be responsive to review feedback — small, incremental follow-up commits are preferred over force-pushed rewrites during review.
+3. Make sure `mvn verify` passes (covers both unit and integration tests), and that CI is green on your branch.
+4. Update the documentation in both languages and `CHANGELOG.md` if the change is user-visible (see "Documentation" above).
+5. Open a pull request describing the change and its motivation. Link any related issue.
+6. Be responsive to review feedback — small, incremental follow-up commits are preferred over force-pushed rewrites during review.
 
 ## Reporting bugs and requesting features
 

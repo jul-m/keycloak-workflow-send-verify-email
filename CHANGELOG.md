@@ -11,7 +11,27 @@ the release notes, and in the [README compatibility table](README.md#compatibili
 
 ## [Unreleased]
 
-## [0.1.0] - Unreleased
+## [0.2.0] - 2026-12-14
+
+### Added
+
+- `link_actions` configuration parameter: a list of required actions (for example `UPDATE_PASSWORD`,
+  `VERIFY_EMAIL`) embedded in the link. When set, the step sends an execute-actions link instead of
+  a verify-email link, independently of `reset_email_verification`, with the same semantics as the
+  `actions` parameter of the native `invite-user` step. Unknown action names are rejected when the
+  workflow is created.
+- Validate the configured client, redirect URI and public hostname when creating the workflow.
+  Async workflows can now use Keycloak's full-URL `--hostname` when the realm has no valid
+  `frontendUrl`.
+
+### Changed
+
+- Creating or updating a workflow is now rejected when the client or redirect URI is invalid, when
+  `lifespan` is not a positive number of seconds, or when no static public URL is configured.
+- Keycloak 26.8 added to the supported range, which is now 26.7 - 26.8. The 0.1.0 JAR was validated
+  against it unchanged.
+
+## [0.1.0] - 2026-08-12
 
 Initial release.
 
@@ -37,5 +57,6 @@ Initial release.
   the JAR and its checksum to GitHub Releases, and a scheduled workflow that validates newly released
   Keycloak versions against the already-published JAR without rebuilding it.
 
-[Unreleased]: https://github.com/jul-m/keycloak-workflow-send-verify-email/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jul-m/keycloak-workflow-send-verify-email/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jul-m/keycloak-workflow-send-verify-email/releases/tag/v0.2.0
 [0.1.0]: https://github.com/jul-m/keycloak-workflow-send-verify-email/releases/tag/v0.1.0

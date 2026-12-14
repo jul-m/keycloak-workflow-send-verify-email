@@ -1,0 +1,23 @@
+{
+    "java.compile.nullAnalysis.mode": "automatic",
+    "java.configuration.updateBuildConfiguration": "automatic",
+    "java.test.config": [
+        // https://github.com/keycloak/keycloak/blob/main/test-framework/docs/RUNNING_TESTS.md
+        {
+            // distribution - Installs Keycloak from a zip file and starts as an external process (default mode)
+            "name": "tests-fast",
+            "workingDirectory": "${workspaceFolder}",
+            "env": {
+                "KC_TEST_SERVER": "distribution"
+            }
+        },
+        {
+            // embedded - Executes Keycloak within the JVM used to execute tests (use this mode for debugging)
+            "name": "tests-with-debug",
+            "workingDirectory": "${workspaceFolder}",
+            "env": {
+                "KC_TEST_SERVER": "embedded"
+            }
+        }
+    ]
+}

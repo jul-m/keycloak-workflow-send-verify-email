@@ -3,6 +3,7 @@ package fr.julm.keycloak.providers.workflow.sendverifyemail;
 import static org.keycloak.common.util.StringPropertyReplacer.replaceProperties;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.net.URI;
 import java.time.Instant;
@@ -11,8 +12,11 @@ import java.util.concurrent.TimeUnit;
 import jakarta.enterprise.context.ContextNotActiveException;
 import jakarta.ws.rs.core.UriInfo;
 import org.jboss.logging.Logger;
+import org.keycloak.authentication.actiontoken.DefaultActionToken;
+import org.keycloak.authentication.actiontoken.execactions.ExecuteActionsActionToken;
 import org.keycloak.authentication.actiontoken.verifyemail.VerifyEmailActionToken;
 import org.keycloak.common.util.StringPropertyReplacer.PropertyResolver;
+import org.keycloak.Config;
 import org.keycloak.component.ComponentModel;
 import org.keycloak.email.EmailException;
 import org.keycloak.email.EmailTemplateProvider;
@@ -49,6 +53,11 @@ public class SendVerifyEmailStepProvider implements WorkflowStepProvider {
     private static final Logger LOG = Logger.getLogger(SendVerifyEmailStepProvider.class);
     private static final String CUSTOM_MESSAGE_TEMPLATE = "workflow-notification.ftl";
     private static final String DEFAULT_SUBJECT = "accountNotificationSubject";
+    static final String HOSTNAME_NOT_CONFIGURED_MESSAGE =
+            "send-verify-email requires a configured Keycloak hostname: set the realm 'frontendUrl' "
+                    + "attribute or --hostname=<full URL>";
+
+    public static final String CONFIG_LINK_ACTIONS = "link_actions";
 
     private final KeycloakSession session;
     private final ComponentModel stepModel;
@@ -83,7 +92,10 @@ public class SendVerifyEmailStepProvider implements WorkflowStepProvider {
             LOG.debugv("Reset email verification for user {0}", user.getId());
         }
 
-        String link = createActionTokenLink(realm, user, params, uriInfo);
+        List<String> actions = requiredActions();
+        String link = actions.isEmpty()
+                ? createActionTokenLink(realm, user, params, uriInfo)
+                : createExecuteActionsLink(realm, user, params, actions, uriInfo);
         String message = config("message");
 
         try {
@@ -92,18 +104,24 @@ public class SendVerifyEmailStepProvider implements WorkflowStepProvider {
                     .setUser(user);
 
             if (message == null || message.trim().isEmpty()) {
-                emailProvider.sendVerifyEmail(link, TimeUnit.SECONDS.toMinutes(params.getLifespan()));
+                if (actions.isEmpty()) {
+                    emailProvider.sendVerifyEmail(link, TimeUnit.SECONDS.toMinutes(params.getLifespan()));
+                } else {
+                    emailProvider.setAttribute(Constants.TEMPLATE_ATTR_REQUIRED_ACTIONS, actions)
+                            .setAttribute(Constants.IGNORE_ACCEPT_LANGUAGE_HEADER, true)
+                            .sendExecuteActions(link, Math.max(1, TimeUnit.SECONDS.toMinutes(params.getLifespan())));
+                }
             } else {
                 propertyResolver = new MessagePropertyResolver(context, realm, link, uriInfo.getBaseUri());
-                String subject = replaceProperties(
-                    configOrDefault("subject", DEFAULT_SUBJECT), propertyResolver);
+                String subject = replaceProperties(configOrDefault("subject", DEFAULT_SUBJECT), propertyResolver);
                 emailProvider.send(
                     subject,
-                        CUSTOM_MESSAGE_TEMPLATE,
-                    getBodyAttributes(message, subject, propertyResolver));
+                    CUSTOM_MESSAGE_TEMPLATE,
+                    getBodyAttributes(message, subject, propertyResolver)
+                );
             }
 
-            LOG.debugv("Verify email sent to user {0} ({1})", user.getUsername(), user.getEmail());
+            LOG.debugv("Action link email sent to user {0} ({1})", user.getUsername(), user.getEmail());
         } catch (EmailException e) {
             LOG.errorv(e, "Failed to send verify email to user {0} ({1})", user.getUsername(), user.getEmail());
         }
@@ -112,38 +130,93 @@ public class SendVerifyEmailStepProvider implements WorkflowStepProvider {
     /**
      * Workflows can run outside of an HTTP request (e.g. on a scheduled trigger), in which case
      * there is no active {@link UriInfo} to build links from. In that case, fall back to the
-     * realm's configured {@code frontendUrl} instead of failing silently with a relative/broken link.
+     * realm's configured {@code frontendUrl} or Keycloak's full-URL {@code --hostname} instead of
+     * failing silently with a relative/broken link.
      */
     private UriInfo getUriInfo(RealmModel realm) {
         try {
             return session.getContext().getUri();
         } catch (ContextNotActiveException e) {
-            String frontendUrl = realm.getAttribute("frontendUrl");
-            if (frontendUrl == null || frontendUrl.isBlank()) {
-                throw new IllegalStateException(
-                        "Cannot generate a verify-email link from an asynchronous workflow: "
-                                + "configure the realm frontendUrl", e);
+            if (resolveBaseUri(realm) == null) {
+                throw new IllegalStateException("Cannot generate a verify-email link from an asynchronous workflow: "
+                        + HOSTNAME_NOT_CONFIGURED_MESSAGE, e);
             }
 
             return new KeycloakUriInfo(session, UrlType.FRONTEND, null);
         }
     }
 
-    private String createActionTokenLink(RealmModel realm, UserModel user,
-                                         UserResource.SendEmailParams params, UriInfo uriInfo) {
+    static URI resolveBaseUri(RealmModel realm) {
+        URI baseUri = parseBaseUri(realm == null ? null : realm.getAttribute("frontendUrl"));
+        if (baseUri != null) {
+            return baseUri;
+        }
+
+        String hostname = Config.scope("hostname", "v2").get("hostname");
+        if (hostname != null && (hostname.startsWith("http://") || hostname.startsWith("https://"))) {
+            return parseBaseUri(hostname);
+        }
+        return null;
+    }
+
+    static URI parseBaseUri(String url) {
+        if (url == null || url.isBlank()) {
+            return null;
+        }
+
+        URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        boolean httpScheme = "http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme());
+        return httpScheme && uri.getAuthority() != null ? uri : null;
+    }
+
+    private String createActionTokenLink(
+        RealmModel realm, UserModel user, UserResource.SendEmailParams params, UriInfo uriInfo
+    ) {
         int expiration = Math.toIntExact(Instant.now().getEpochSecond()) + params.getLifespan();
         VerifyEmailActionToken token = new VerifyEmailActionToken(
-                user.getId(), expiration, null, user.getEmail(), params.getClientId());
+                user.getId(), expiration, null, user.getEmail(), params.getClientId()
+        );
         token.setRedirectUri(params.getRedirectUri());
 
         return buildActionTokenLink(token, realm, uriInfo);
     }
 
-    private String buildActionTokenLink(VerifyEmailActionToken token, RealmModel realm, UriInfo uriInfo) {
+    /**
+     * Builds a link carrying the configured required actions. Used instead of the verify-email token
+     * whenever {@code link_actions} is set, so that the actions are applied when the user follows the link.
+     */
+    private String createExecuteActionsLink(
+        RealmModel realm, UserModel user, UserResource.SendEmailParams params, List<String> actions, UriInfo uriInfo
+    ) {
+        int expiration = Math.toIntExact(Instant.now().getEpochSecond()) + params.getLifespan();
+        ExecuteActionsActionToken token = new ExecuteActionsActionToken(
+                user.getId(), user.getEmail(), expiration, actions, params.getRedirectUri(), params.getClientId()
+        );
+
+        return buildActionTokenLink(token, realm, uriInfo);
+    }
+
+    private List<String> requiredActions() {
+        List<String> actions = stepModel.getConfig().get(CONFIG_LINK_ACTIONS);
+        if (actions == null) {
+            return List.of();
+        }
+        return actions.stream()
+                .filter(action -> action != null && !action.isBlank())
+                .map(String::trim)
+                .toList();
+    }
+
+    private String buildActionTokenLink(DefaultActionToken token, RealmModel realm, UriInfo uriInfo) {
         URI baseUri = uriInfo.getBaseUri();
         return Urls.loginActionsBase(baseUri)
-            .path(LoginActionsService.class, "executeActionToken")
-            .queryParam(Constants.KEY, token.serialize(session, realm, uriInfo))
+                .path(LoginActionsService.class, "executeActionToken")
+                .queryParam(Constants.KEY, token.serialize(session, realm, uriInfo))
                 .build(realm.getName())
                 .toString();
     }

@@ -35,7 +35,7 @@ fi
 if [[ "$VERSION" == "all" ]]; then
 	while IFS= read -r kc_version; do
 		echo "== Building and testing against Keycloak $kc_version =="
-		"$SCRIPT_DIR/build-tests.sh" "$kc_version" "${MAVEN_ARGS[@]}"
+		"$SCRIPT_DIR/build-tests.sh" "$kc_version" ${MAVEN_ARGS[@]+"${MAVEN_ARGS[@]}"}
 	done < <("$SCRIPT_DIR/kc-versions.sh" list)
 	exit 0
 fi

@@ -107,8 +107,14 @@ public class SendVerifyEmailStepIT {
 
         @Test
         @Override
-        public void unknownClientIdPreventsEmailFromBeingSent() {
-            super.unknownClientIdPreventsEmailFromBeingSent();
+        public void validatesTemplatedRedirectUriAfterSubstitution() throws Exception {
+            super.validatesTemplatedRedirectUriAfterSubstitution();
+        }
+
+        @Test
+        @Override
+        public void rejectsUnknownClientWhenWorkflowIsCreated() {
+            super.rejectsUnknownClientWhenWorkflowIsCreated();
         }
 
         @Test
@@ -119,14 +125,37 @@ public class SendVerifyEmailStepIT {
 
         @Test
         @Override
-        public void redirectUriNotRegisteredOnClientPreventsEmailFromBeingSent() {
-            super.redirectUriNotRegisteredOnClientPreventsEmailFromBeingSent();
+        public void rejectsUnregisteredRedirectUriWhenWorkflowIsCreated() {
+            super.rejectsUnregisteredRedirectUriWhenWorkflowIsCreated();
         }
 
         @Test
         @Override
-        public void redirectUriWithoutClientIdPreventsEmailFromBeingSent() {
-            super.redirectUriWithoutClientIdPreventsEmailFromBeingSent();
+        public void rejectsRedirectUriWithoutClientIdWhenWorkflowIsCreated() {
+            super.rejectsRedirectUriWithoutClientIdWhenWorkflowIsCreated();
+        }
+    }
+
+    @Nested
+    @KeycloakIntegrationTest(config = SendVerifyEmailWorkflowServerConfig.class)
+    public class RequiredActions extends SendVerifyEmailStepRequiredActionsScenario {
+
+        @Test
+        @Override
+        public void embedsActionsInLinkWithoutResettingEmailVerification() throws Exception {
+            super.embedsActionsInLinkWithoutResettingEmailVerification();
+        }
+
+        @Test
+        @Override
+        public void embedsActionsAndResetsEmailVerificationWhenBothConfigured() throws Exception {
+            super.embedsActionsAndResetsEmailVerificationWhenBothConfigured();
+        }
+
+        @Test
+        @Override
+        public void keepsVerifyEmailLinkWhenActionsNotConfigured() throws Exception {
+            super.keepsVerifyEmailLinkWhenActionsNotConfigured();
         }
     }
 

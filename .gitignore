@@ -29,7 +29,8 @@ buildNumber.properties
 ##############################
 .idea/
 *.iml
-.vscode/
+.vscode/*
+!.vscode/settings.json
 .settings/
 .classpath
 .project
