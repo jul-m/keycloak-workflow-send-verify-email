@@ -2,13 +2,13 @@
 #
 # Builds and validates the extension against Keycloak.
 #
-# Usage: build-tests.sh [--jar <file>] [keycloak-minor-version|all] [maven-args...]
+# Usage: build-tests.sh [--jar <file>] [keycloak-version|all] [maven-args...]
 #   (none)                 - `mvn clean verify` against the Keycloak version pom.xml declares.
-#   keycloak-minor-version - e.g. "26.5": compiles the sources against that version and tests them.
-#                            Versions not (yet) listed in kc-versions.sh are accepted (a warning is
-#                            printed), to try a new Keycloak release as a candidate.
+#   keycloak-version       - "26.5" (the patch listed in kc-versions.sh, else .0) or a full "26.5.3":
+#                            compiles the sources against that version and tests them. Versions not
+#                            listed are accepted, to try a new Keycloak release as a candidate.
 #   all                    - builds the JAR once, then runs the whole test suite with that same file
-#                            on every version listed in kc-versions.sh, stopping at the first
+#                            on every patch listed in kc-versions.sh, stopping at the first
 #                            failure. target/ ends up holding the tested JAR, which is the one
 #                            release.yml publishes.
 #   --jar <file>           - tests an already built JAR (e.g. a released one) instead of building
@@ -47,27 +47,29 @@ maven() {
 	mvn --batch-mode --no-transfer-progress "$@" ${MAVEN_ARGS[@]+"${MAVEN_ARGS[@]}"}
 }
 
-if [[ -n "$VERSION" && "$VERSION" != "all" && ! "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-	echo "Invalid Keycloak version: $VERSION (expected format: XX.Y, or \"all\")" >&2
+if [[ -n "$VERSION" && "$VERSION" != "all" && ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+	echo "Invalid Keycloak version: $VERSION (expected format: XX.Y, XX.Y.Z or \"all\")" >&2
 	exit 2
 fi
 if [[ -n "$JAR" && -z "$VERSION" ]]; then
-	echo "--jar needs a Keycloak version (XX.Y) or \"all\"" >&2
+	echo "--jar needs a Keycloak version or \"all\"" >&2
 	exit 2
 fi
 
-# No pipe: with pipefail, `grep -q` closing it early would report a listed version as missing.
-if [[ -n "$VERSION" && "$VERSION" != "all" ]] &&
-	! grep -qx "$VERSION" <<<"$("$SCRIPT_DIR/kc-versions.sh" list)"; then
-	echo "Warning: Keycloak $VERSION is not listed in kc-versions.sh - testing it as a candidate." >&2
+if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+	listed="$("$SCRIPT_DIR/kc-versions.sh" patch "$VERSION")"
+	if [[ -z "$listed" ]]; then
+		echo "Warning: Keycloak $VERSION is not listed in kc-versions.sh - testing $VERSION.0 as a candidate." >&2
+	fi
+	# The .0 patch is the first release of a minor, so it always exists.
+	VERSION="${listed:-$VERSION.0}"
 fi
 
 if [[ -z "$JAR" && "$VERSION" != "all" ]]; then
 	if [[ -z "$VERSION" ]]; then
 		maven clean verify
 	else
-		# The .0 patch is the first release of a minor, so it always exists.
-		maven clean verify -Dkeycloak.version="${VERSION}.0"
+		maven clean verify -Dkeycloak.version="$VERSION"
 	fi
 	exit 0
 fi
@@ -89,7 +91,7 @@ unzip -q "$JAR" -d "$WORK_DIR/content"
 
 versions="$VERSION"
 if [[ "$VERSION" == "all" ]]; then
-	versions="$("$SCRIPT_DIR/kc-versions.sh" list)"
+	versions="$("$SCRIPT_DIR/kc-versions.sh" patches)"
 fi
 
 for kc_version in $versions; do
@@ -97,7 +99,7 @@ for kc_version in $versions; do
 	maven --quiet clean
 	mkdir -p target/classes
 	cp -R "$WORK_DIR/content/." target/classes/
-	maven verify -Dkeycloak.version="${kc_version}.0" -Dmaven.main.skip=true -Dmaven.resources.skip=true
+	maven verify -Dkeycloak.version="$kc_version" -Dmaven.main.skip=true -Dmaven.resources.skip=true
 
 	# Fails if the build replaced any file of the JAR, so that what passed is what was given.
 	while IFS= read -r file; do

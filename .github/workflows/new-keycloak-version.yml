@@ -40,42 +40,48 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FORCED_VERSION: ${{ inputs.keycloak_version }}
         run: |  # shell
-          # Find the next candidate Keycloak version
-          if [[ -n "$FORCED_VERSION" ]]; then
-            if [[ ! "$FORCED_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::Invalid Keycloak version: $FORCED_VERSION (expected format: XX.Y)"
-              exit 2
-            fi
+          # Candidates: the latest patch of each supported minor when newer than the tested one, and
+          # the latest patch of each newer minor
+          if [[ -n "$FORCED_VERSION" && ! "$FORCED_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Invalid Keycloak version: $FORCED_VERSION (expected format: XX.Y or XX.Y.Z)"
+            exit 2
+          fi
+          if [[ "$FORCED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             versions=$(jq -cn --arg version "$FORCED_VERSION" '[$version]')
           else
-            current_max=$(scripts/kc-versions.sh max)
-            echo "Current max supported version: $current_max"
             releases=$(gh api repos/keycloak/keycloak/releases --paginate \
               --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
-            versions=$(printf '%s\n' "$releases" | jq -Rsc --arg max "$current_max" '
-              ($max | split(".") | map(tonumber)) as $current |
-              split("\n") |
-              map(select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) |
-                split(".")[0:2] | map(tonumber)) |
-              unique | sort | map(select(. > $current) | map(tostring) | join("."))
-            ')
+            versions=$(printf '%s\n' "$releases" |
+              jq -Rsc --arg tested "$(scripts/kc-versions.sh patches)" --arg forced "$FORCED_VERSION" '
+                def parts: split(".") | map(tonumber);
+                ($tested | split("\n") | map(select(length > 0) | parts)) as $tested |
+                ($tested | map(.[0:2]) | max) as $newest |
+                split("\n") |
+                map(select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | parts) |
+                group_by(.[0:2]) | map(max) |
+                map(select(. as $latest |
+                  if $forced != "" then .[0:2] == ($forced | parts)
+                  else .[0:2] > $newest or any($tested[]; .[0:2] == $latest[0:2] and . < $latest)
+                  end)) |
+                map(map(tostring) | join("."))
+              ')
           fi
           {
             echo "versions=$versions"
-            echo "new_version=$(jq -r 'last // ""' <<< "$versions")"
+            echo "batch=$(jq -r 'join("_")' <<< "$versions")"
             echo "version_label=$(jq -r 'join(", ")' <<< "$versions")"
           } >> "$GITHUB_OUTPUT"
           echo "Candidate Keycloak versions: $versions"
 
       - name: Check if a branch already exists for this batch
         id: guard
-        if: steps.candidate.outputs.new_version != ''
+        if: steps.candidate.outputs.batch != ''
         env:
-          VERSION: ${{ steps.candidate.outputs.new_version }}
+          BATCH: ${{ steps.candidate.outputs.batch }}
         run: |  # shell
           # Get existing branch for this version
-          if git ls-remote --exit-code --heads origin "kc-support/$VERSION" "kc-fix/$VERSION" > /dev/null 2>&1; then
-            echo "A branch already exists for the batch ending at Keycloak $VERSION - nothing to do this run."
+          if git ls-remote --exit-code --heads origin "kc-support/$BATCH" "kc-fix/$BATCH" > /dev/null 2>&1; then
+            echo "A branch already exists for Keycloak $BATCH - nothing to do this run."
             echo "proceed=false" >> "$GITHUB_OUTPUT"
           else
             status=$?
@@ -90,7 +96,7 @@ jobs:
       # JAR is tested, with the tests of its tag.
       - name: Fetch the latest release
         id: release
-        if: steps.candidate.outputs.new_version != '' && steps.guard.outputs.proceed == 'true'
+        if: steps.candidate.outputs.batch != '' && steps.guard.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |  # shell
@@ -110,7 +116,7 @@ jobs:
 
       - name: Run integration tests against all candidate versions
         id: test
-        if: steps.candidate.outputs.new_version != '' && steps.guard.outputs.proceed == 'true'
+        if: steps.candidate.outputs.batch != '' && steps.guard.outputs.proceed == 'true'
         env:
           VERSIONS: ${{ steps.candidate.outputs.versions }}
           TAG: ${{ steps.release.outputs.tag }}
@@ -145,9 +151,9 @@ jobs:
 
       - name: Create the version-bump branch
         id: branch
-        if: steps.candidate.outputs.new_version != '' && steps.guard.outputs.proceed == 'true'
+        if: steps.candidate.outputs.batch != '' && steps.guard.outputs.proceed == 'true'
         env:
-          VERSION: ${{ steps.candidate.outputs.new_version }}
+          BATCH: ${{ steps.candidate.outputs.batch }}
           VERSIONS: ${{ steps.candidate.outputs.versions }}
           VERSION_LABEL: ${{ steps.candidate.outputs.version_label }}
           RESULT: ${{ steps.test.outputs.result }}
@@ -157,28 +163,35 @@ jobs:
           if [[ "$RESULT" != "success" ]]; then
             prefix="kc-fix"
           fi
-          branch="$prefix/$VERSION"
+          branch="$prefix/$BATCH"
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
+          # One entry per minor: the highest patch wins.
           supported_versions=$(
-            { scripts/kc-versions.sh list; jq -r '.[]' <<< "$VERSIONS"; } |
-            sort -u -t. -k1,1n -k2,2n |
-            awk '{printf "%s\"%s\"", separator, $0; separator=" "}'
+            { scripts/kc-versions.sh patches; jq -r '.[]' <<< "$VERSIONS"; } |
+            sort -t. -k1,1n -k2,2n -k3,3n |
+            awk -F. '
+              { minor = $1 "." $2; if (!(minor in latest)) order[++n] = minor; latest[minor] = $0 }
+              END { for (i = 1; i <= n; i++) printf "%s\"%s\"", (i > 1 ? " " : ""), latest[order[i]] }'
           )
           sed -i -E "s/^SUPPORTED_KC_VERSIONS=.*/SUPPORTED_KC_VERSIONS=($supported_versions)/" scripts/kc-versions.sh
-          build_version=$(scripts/kc-versions.sh max)
-          sed -i -E "s/(<keycloak\.version>)[0-9]+\.[0-9]+\.[0-9]+(<\/keycloak\.version>)/\1${build_version}.0\2/" pom.xml
+          build_version=$(scripts/kc-versions.sh max-patch)
+          sed -i -E "s/(<keycloak\.version>)[0-9]+\.[0-9]+\.[0-9]+(<\/keycloak\.version>)/\1${build_version}\2/" pom.xml
           scripts/render-readme-compat-table.sh
+          if git diff --quiet; then
+            echo "Keycloak $VERSION_LABEL already listed - nothing to propose."
+            exit 0
+          fi
           git add pom.xml scripts/kc-versions.sh README.md README.fr.md
-          git commit -m "ci(new-keycloak-version): add Keycloak versions $VERSION_LABEL as candidates"
+          git commit -m "ci(new-keycloak-version): add Keycloak $VERSION_LABEL as candidates"
           git push -u origin "$branch"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
       - name: Open a tracking issue for the failing candidates
         id: issue
-        if: steps.test.outputs.result == 'failure'
+        if: steps.test.outputs.result == 'failure' && steps.branch.outputs.branch != ''
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_LABEL: ${{ steps.candidate.outputs.version_label }}
@@ -206,7 +219,7 @@ jobs:
           echo "number=$number" >> "$GITHUB_OUTPUT"
 
       - name: Open pull request (compatible, no rebuild needed)
-        if: steps.test.outputs.result == 'success'
+        if: steps.test.outputs.result == 'success' && steps.branch.outputs.branch != ''
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_LABEL: ${{ steps.candidate.outputs.version_label }}
@@ -230,7 +243,7 @@ jobs:
             --body-file pr_body.md
 
       - name: Open pull request (needs a code fix)
-        if: steps.test.outputs.result == 'failure'
+        if: steps.test.outputs.result == 'failure' && steps.branch.outputs.branch != ''
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_LABEL: ${{ steps.candidate.outputs.version_label }}
@@ -261,6 +274,11 @@ jobs:
           gh pr create --base main --head "$BRANCH" --draft \
             --title "Fix Keycloak $VERSION_LABEL compatibility" \
             --body-file pr_body.md
+
+      # A version that is already listed gets no branch: the run itself reports the failure.
+      - name: Fail on an already listed version
+        if: steps.test.outputs.result == 'failure' && steps.branch.outputs.branch == ''
+        run: exit 1
 
       - name: Create check-runs
         if: always() && steps.branch.outputs.branch != ''

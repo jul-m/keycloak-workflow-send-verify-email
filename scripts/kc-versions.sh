@@ -1,35 +1,37 @@
 #!/bin/bash
 #
-# Single source of truth for the extension's supported Keycloak version range
-# (the SUPPORTED_KC_VERSIONS array below). Invariants:
-#   - Keep values quoted, matching the XX.Y minor-version format.
-#   - Must be a contiguous list of Keycloak minor versions (no gaps), sorted ascending.
-#     First entry = minimum supported version. Last entry = maximum supported version.
-#   - The last entry MUST match the major.minor of keycloak.version in pom.xml (a full
-#     patch, e.g. 26.7.0; main always compiles/ships against the most recent supported
-#     minor - scripts/check-pom-kc-versions-sync.sh checks this invariant).
-#   - Every entry is re-tested and validated on each release (scripts/build-tests.sh <version>).
-#     A version that becomes incompatible and can't be fixed is removed here rather than
-#     shipped broken; removing an old version means users on it must stay on a previous
-#     extension release or upgrade Keycloak. Removing a version other than the lowest one
-#     requires also removing everything below it, to keep the list gap-free.
-#   - New Keycloak releases are proposed via a pull request (not pushed directly) by
-#     .github/workflows/new-keycloak-version.yml, once real integration tests pass
-#     against every new candidate minor version. All candidates detected in a run are
-#     added together; the build version is the highest supported minor's .0 patch.
+# Single source of truth for the Keycloak versions the extension supports (the
+# SUPPORTED_KC_VERSIONS array below). Invariants:
+#   - One entry per supported minor, as a quoted full version (XX.Y.Z): the latest patch of that
+#     minor that passed the tests. A patch release can break things, so each one is tested.
+#   - The minors are contiguous (no gaps) and sorted ascending.
+#   - The last entry MUST equal keycloak.version in pom.xml (scripts/check-pom-kc-versions-sync.sh).
+#   - The single JAR is tested on every entry, in CI and on each release (scripts/build-tests.sh all).
+#     A minor that becomes incompatible and can't be fixed is removed here rather than shipped
+#     broken; removing a minor other than the lowest one requires also removing everything below
+#     it, to keep the list gap-free.
+#   - New patches and minors are proposed via a pull request by
+#     .github/workflows/new-keycloak-version.yml, once the tests pass on them.
 #
-# Usage: kc-versions.sh [list|min|max|range]
-#   list  - one supported version per line (default)
-#   min   - lowest supported version
-#   max   - highest supported version (must match pom.xml's build version)
-#   range - human-readable summary, e.g. "26.4 - 26.7" or "26.7" for a single version
+# Usage: kc-versions.sh [list|min|max|range|patches|max-patch|patch XX.Y]
+#   list      - one supported minor per line (default)
+#   min       - lowest supported minor
+#   max       - highest supported minor
+#   range     - human-readable summary, e.g. "26.4 - 26.7" or "26.7" for a single minor
+#   patches   - one tested full version per line
+#   max-patch - tested full version of the highest minor (pom.xml's keycloak.version)
+#   patch     - tested full version of the given minor, nothing if it is not supported
 
 set -euo pipefail
 
-SUPPORTED_KC_VERSIONS=("26.7" "26.8")
+SUPPORTED_KC_VERSIONS=("26.7.5" "26.8.2")
+
+list_patches() {
+	printf '%s\n' "${SUPPORTED_KC_VERSIONS[@]}"
+}
 
 list_versions() {
-	printf '%s\n' "${SUPPORTED_KC_VERSIONS[@]}"
+	list_patches | cut -d. -f1,2
 }
 
 COMMAND="${1:-list}"
@@ -55,8 +57,17 @@ case "$COMMAND" in
 			echo "$min - $max"
 		fi
 		;;
+	patches)
+		list_patches
+		;;
+	max-patch)
+		list_patches | tail -n1
+		;;
+	patch)
+		list_patches | awk -F. -v minor="${2:-}" '$1 "." $2 == minor'
+		;;
 	*)
-		echo "Usage: $0 [list|min|max|range]" >&2
+		echo "Usage: $0 [list|min|max|range|patches|max-patch|patch XX.Y]" >&2
 		exit 2
 		;;
 esac

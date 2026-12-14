@@ -138,9 +138,9 @@ vérité unique de la plage supportée :
 
 - Le JAR publié lui-même est testé sur un vrai serveur Keycloak de chaque version listée avant
   chaque release, et chaque release GitHub indique la plage sur laquelle elle a été validée.
-- Les nouvelles versions de Keycloak sont détectées automatiquement, soumises aux mêmes tests
-  d'intégration (voir [`new-keycloak-version.yml`](.github/workflows/new-keycloak-version.yml)),
-  puis ajoutées à la plage via une pull request revue.
+- Les nouvelles versions de Keycloak, patchs compris, sont détectées automatiquement, soumises aux
+  mêmes tests d'intégration (voir [`new-keycloak-version.yml`](.github/workflows/new-keycloak-version.yml)),
+  puis enregistrées via une pull request revue.
 
 ## Démarrage rapide
 
