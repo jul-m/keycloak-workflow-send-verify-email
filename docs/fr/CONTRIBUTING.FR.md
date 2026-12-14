@@ -16,7 +16,7 @@ Docker n'est pas nécessaire pour développer en local. Les tests d'intégration
 - `src/main/java` — le provider du step de workflow et sa factory (`SendVerifyEmailStepProvider`, `SendVerifyEmailStepProviderFactory`)
 - `src/main/resources/META-INF/services` — fichier d'enregistrement SPI découvert par Keycloak au démarrage
 - `src/test/java` — les tests unitaires (métadonnées du step) et les tests d'intégration (`*IT.java`), basés sur le test-framework officiel de Keycloak
-- `scripts/build-tests.sh` — construit et valide (`mvn clean verify`) le provider pour une version Keycloak donnée, ou pour toutes les versions supportées avec `all` ; sans argument, utilise la version déjà déclarée dans `pom.xml`. Accepte aussi une version qui n'est pas encore listée dans `kc-versions.sh` (avec un avertissement) : c'est ainsi que `new-keycloak-version.yml` teste les versions candidates.
+- `scripts/build-tests.sh` — construit et teste le provider. Sans argument ou avec une version, compile et teste les sources contre elle ; avec `all`, construit un seul JAR et teste ce même fichier sur toutes les versions supportées ; `--jar <fichier>` teste un JAR existant. Accepte aussi une version qui n'est pas encore listée dans `kc-versions.sh` (avec un avertissement) : c'est ainsi que `new-keycloak-version.yml` teste les versions candidates.
 - `scripts/kc-versions.sh` — source de vérité unique pour la plage de versions Keycloak supportées
 - `scripts/compute-next-version.sh` — calcule le prochain numéro de version sémantique de l'extension à partir de la dernière release publiée et d'un bump `minor`/`patch` ; utilisé par `ci.yml` sur les branches `feat/*`/`fix/*`/`kc-fix/*` (voir « Gestion des versions et releases » plus bas)
 - `scripts/render-readme-compat-table.sh` — régénère le tableau de compatibilité dans `README.md`/`README.fr.md` à partir de `scripts/kc-versions.sh`
@@ -24,7 +24,7 @@ Docker n'est pas nécessaire pour développer en local. Les tests d'intégration
 - `scripts/check-pom-kc-versions-sync.sh` — échoue si la version de build de `pom.xml` diverge de la version maximale supportée dans `scripts/kc-versions.sh`
 - `docs/` — documentation de contribution et de sécurité (en anglais dans `docs/`, en français dans `docs/fr/`)
 - `docs/examples/` — définitions de workflow prêtes à poster, référencées depuis le README
-- `.github/workflows/` — CI, release, CodeQL et `new-keycloak-version.yml` (détection planifiée des nouvelles versions Keycloak)
+- `.github/workflows/` — CI, release, CodeQL, `pr-ready.yml` (lance la CI pour dater le changelog quand une pull request devient prête) et `new-keycloak-version.yml` (détection planifiée des nouvelles versions Keycloak)
 
 ## Build et tests
 
@@ -42,13 +42,19 @@ Sans argument, la commande valide contre la version déjà déclarée dans `pom.
 bash scripts/build-tests.sh
 ```
 
-Pour valider en une seule fois toutes les versions Keycloak listées dans `scripts/kc-versions.sh` — un run `mvn clean verify` par version, avec arrêt à la première qui échoue —, passez `all` :
+L'extension est livrée sous la forme d'un JAR unique : c'est ce fichier qui doit fonctionner partout. Passez `all` pour le construire une fois et le tester sur toutes les versions Keycloak listées dans `scripts/kc-versions.sh`, avec arrêt au premier échec :
 
 ```bash
 bash scripts/build-tests.sh all
 ```
 
-Cette commande exécute systématiquement `mvn clean verify`, qui couvre en un seul passage les tests unitaires et d'intégration et démarre un vrai serveur Keycloak grâce au [test-framework officiel de Keycloak](https://github.com/keycloak/keycloak/tree/main/test-framework) (API Admin, realms/utilisateurs/workflows, faux serveur SMTP pour capturer les emails). Le mode du serveur est piloté par la variable d'environnement `KC_TEST_SERVER` ; par défaut, il vaut `distribution` (une vraie version de Keycloak décompressée et lancée comme processus externe — voir « Prérequis » ci-dessus). Il est aussi possible d'invoquer Maven directement et de choisir le mode `embedded`, qui démarre Keycloak dans la même JVM que les tests — pratique pour déboguer localement (voir « VS Code » ci-dessous) :
+Pour tester un JAR déjà construit, par exemple celui d'une release, lancez dessus les tests des sources correspondantes :
+
+```bash
+bash scripts/build-tests.sh --jar chemin/vers/extension.jar 26.8
+```
+
+Chaque exécution couvre les tests unitaires et d'intégration (`mvn verify`) et démarre un vrai serveur Keycloak grâce au [test-framework officiel de Keycloak](https://github.com/keycloak/keycloak/tree/main/test-framework) (API Admin, realms/utilisateurs/workflows, faux serveur SMTP pour capturer les emails). Le mode du serveur est piloté par la variable d'environnement `KC_TEST_SERVER` ; par défaut, il vaut `distribution` (une vraie version de Keycloak décompressée et lancée comme processus externe — voir « Prérequis » ci-dessus). Il est aussi possible d'invoquer Maven directement et de choisir le mode `embedded`, qui démarre Keycloak dans la même JVM que les tests — pratique pour déboguer localement (voir « VS Code » ci-dessous) :
 
 ```bash
 KC_TEST_SERVER=embedded mvn verify
@@ -113,7 +119,7 @@ Les releases sont déclenchées par la fusion d'une pull request depuis une bran
 
 À chaque push sur une telle branche, `ci.yml` calcule la prochaine version à partir de la dernière release publiée (`scripts/compute-next-version.sh`) et la committe dans `pom.xml` (`project-version`/`revision`) — inutile d'incrémenter la version vous-même. Si la pull request n'est pas un brouillon, `ci.yml` date aussi le changelog (`scripts/date-changelog.sh`) et ne le pousse que si les tests passent ; `pr-ready.yml` lance ce run à l'ouverture d'une pull request ou à sa sortie du brouillon. Ainsi, continuez d'écrire sous `[Unreleased]`, les push suivants fusionnent les nouvelles entrées dans la section de cette version. Chacun de ces runs remet aussi la date du jour (UTC) sur la section : c'est la date du dernier run, pas celle de la publication. Pour une pull request venant d'un fork, cela se fait à votre premier push après qu'elle est prête. La fusion de la PR déclenche ensuite `release.yml`, qui construit, tague et publie la release automatiquement, avec la version déjà committée par `ci.yml`. Les notes de release commencent par la section de cette version dans `CHANGELOG.md`, suivie des notes générées par GitHub.
 
-Une branche `kc-support/*` (ouverte automatiquement par `new-keycloak-version.yml`, voir plus bas) fonctionne différemment : elle n'incrémente pas la version de l'extension et ne déclenche pas de release, puisqu'aucun code n'a changé — la fusionner ne fait qu'étendre la plage de compatibilité documentée sur les notes de la dernière release déjà publiée.
+Une branche `kc-support/*` (ouverte automatiquement par `new-keycloak-version.yml`, voir plus bas) fonctionne différemment : elle n'incrémente pas la version de l'extension et ne déclenche pas de release, puisqu'aucun code n'a changé — le JAR de la dernière release déjà publiée a été testé sur les nouvelles versions, et la fusionner ne fait qu'étendre la plage de compatibilité documentée sur les notes de cette release.
 
 ### Si vous contribuez depuis un fork
 
@@ -132,10 +138,10 @@ Pour étendre la plage à une version plus récente :
 
 Si une version listée devient incompatible et qu'aucun correctif ne permet de la faire fonctionner sur toute la plage, retirez-la de `scripts/kc-versions.sh` plutôt que de livrer une version cassée. Retirer une version autre que la plus basse impose de retirer également tout ce qui se trouve en dessous, afin que la liste reste sans trou. Les utilisateurs d'une version retirée doivent alors rester sur une version antérieure de l'extension, ou mettre à jour Keycloak.
 
-Les nouvelles versions Keycloak publiées au-delà du maximum actuel sont normalement détectées automatiquement par `.github/workflows/new-keycloak-version.yml` (planifié chaque jour, ou déclenchable manuellement via `workflow_dispatch`, en forçant éventuellement `keycloak_version`). Il collecte toutes les nouvelles versions mineures stables, déduplique les releases de correctifs et exécute la même suite de tests d'intégration réels que ci-dessus (`scripts/build-tests.sh <version>`) pour chaque candidate dans l'ordre croissant — pas un simple test de fumée. Les tests continuent après un échec et leurs résultats par version figurent dans le résumé du run. Il ouvre une seule pull request pour tout le lot plutôt que de pousser directement sur `main` :
+Les nouvelles versions Keycloak publiées au-delà du maximum actuel sont normalement détectées automatiquement par `.github/workflows/new-keycloak-version.yml` (planifié chaque jour, ou déclenchable manuellement via `workflow_dispatch`, en forçant éventuellement `keycloak_version`). Il collecte toutes les nouvelles versions mineures stables, déduplique les releases de correctifs et exécute la même suite de tests d'intégration réels que ci-dessus (`scripts/build-tests.sh <version>`) pour chaque candidate dans l'ordre croissant — pas un simple test de fumée — deux fois : sur le JAR de la dernière release, avec les tests de son tag, puis sur les sources de `main`. Les tests continuent après un échec et leurs résultats par version figurent dans le résumé du run. Il ouvre une seule pull request pour tout le lot plutôt que de pousser directement sur `main` :
 
-- **Tous les tests réussissent** — ouverture d'une PR depuis une branche `kc-support/<candidate-maximale>` qui fait passer `pom.xml` au correctif `.0` de la plus haute version mineure supportée, ajoute toutes les candidates sans doublons à `scripts/kc-versions.sh` et rafraîchit les deux READMEs ; aucune modification de code. La fusionner ne fait qu'étendre la plage de compatibilité documentée sur les notes de la dernière release déjà publiée — pas de reconstruction, pas de nouvelle release, puisque le code actuel fonctionne déjà sur ces versions.
-- **Au moins un test échoue** — ouverture d'une PR en brouillon (*draft*) depuis une branche `kc-fix/<candidate-maximale>`, avec la même mise à jour de la liste de versions, plus une issue de suivi listant toutes les versions en échec que la PR referme à la fusion. La CI de cette branche reste rouge tant que les incompatibilités n'ont pas réellement été corrigées (contournement par réflexion runtime si seule une signature a changé, ou réduction de la plage supportée en la gardant contiguë — voir « Si une version listée devient incompatible » ci-dessus). Comme fusionner cette PR correspond à un vrai changement de code, elle est versionnée et publiée exactement comme une branche `fix/*` (voir « Gestion des versions et releases » ci-dessus) — aucun calcul de version spécifique.
+- **Tous les tests réussissent** — ouverture d'une PR depuis une branche `kc-support/<candidate-maximale>` qui fait passer `pom.xml` au correctif `.0` de la plus haute version mineure supportée, ajoute toutes les candidates sans doublons à `scripts/kc-versions.sh` et rafraîchit les deux READMEs ; aucune modification de code. La fusionner ne fait qu'étendre la plage de compatibilité documentée sur les notes de la dernière release déjà publiée — pas de reconstruction, pas de nouvelle release, puisque le JAR publié a réussi les tests sur ces versions.
+- **Au moins un test échoue** — ouverture d'une PR en brouillon (*draft*) depuis une branche `kc-fix/<candidate-maximale>`, avec la même mise à jour de la liste de versions, plus une issue de suivi listant toutes les versions en échec que la PR referme à la fusion. Le check de cette branche reste rouge tant que la CI n'y a pas réussi : corrigez les incompatibilités (contournement par réflexion runtime si seule une signature a changé, ou réduction de la plage supportée en la gardant contiguë — voir « Si une version listée devient incompatible » ci-dessus) ou, si seul le JAR publié a échoué, lancez simplement la CI sur la branche pour préparer une nouvelle release. Comme fusionner cette PR correspond à un vrai changement de code, elle est versionnée et publiée exactement comme une branche `fix/*` (voir « Gestion des versions et releases » ci-dessus) — aucun calcul de version spécifique.
 
 Le chemin « tests réussis » a déjà été exercé en conditions réelles (Keycloak 26.8 a été ajouté ainsi). Le chemin d'échec (branche `kc-fix/*` et issue de suivi) n'a pas encore tourné face à une version réellement incompatible : relisez attentivement son résultat la première fois.
 

@@ -57,11 +57,14 @@ jobs:
             version="$INPUT_VERSION"
             prerelease="$INPUT_PRERELEASE"
           else
+            version=""
+            prerelease=""
+          fi
+          if [[ -z "$version" ]]; then
             version=$(
               grep -m1 -oE '<project-version>[0-9]+\.[0-9]+\.[0-9]+</project-version>' pom.xml |
               grep -oE '[0-9]+\.[0-9]+\.[0-9]+'
             )
-            prerelease=""
           fi
 
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -74,7 +77,8 @@ jobs:
       - name: Check pom.xml / kc-versions.sh are in sync
         run: scripts/check-pom-kc-versions-sync.sh
 
-      - name: Validate every supported Keycloak version and build release artifact
+      # "all" builds one JAR, tests that file on every version and leaves it in target/.
+      - name: Build the release JAR and test it on every supported Keycloak version
         run: |  # shell
           # Validate every supported Keycloak version and build release artifact
           if [[ -n "${{ steps.version.outputs.prerelease }}" ]]; then
@@ -194,6 +198,7 @@ jobs:
     if: github.event.pull_request.merged == true
     permissions:
       actions: write
+      contents: write
       pull-requests: write
 
     steps:

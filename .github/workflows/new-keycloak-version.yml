@@ -86,23 +86,55 @@ jobs:
             echo "proceed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # A kc-support pull request claims that the published JAR supports the new versions: that very
+      # JAR is tested, with the tests of its tag.
+      - name: Fetch the latest release
+        id: release
+        if: steps.candidate.outputs.new_version != '' && steps.guard.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |  # shell
+          # Download the latest released JAR and check out its sources
+          tag=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName \
+            --jq '.[0].tagName // ""')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ -z "$tag" ]]; then
+            echo "No release yet - only the main sources are tested."
+            exit 0
+          fi
+          gh release download "$tag" --pattern '*.jar' --dir "$RUNNER_TEMP/release-jar"
+          git fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          git worktree add "$RUNNER_TEMP/release-src" "$tag"
+          # The tag may predate the current test script.
+          cp scripts/build-tests.sh scripts/kc-versions.sh "$RUNNER_TEMP/release-src/scripts/"
+
       - name: Run integration tests against all candidate versions
         id: test
         if: steps.candidate.outputs.new_version != '' && steps.guard.outputs.proceed == 'true'
         env:
           VERSIONS: ${{ steps.candidate.outputs.versions }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |  # shell
           # Run integration tests against all candidate versions
           result=success
           failed_versions=()
           echo "## Keycloak compatibility results" >> "$GITHUB_STEP_SUMMARY"
           while IFS= read -r version; do
-            if scripts/build-tests.sh "$version"; then
-              echo "Candidate version $version passed the integration tests."
-              echo "- Keycloak $version: passed" >> "$GITHUB_STEP_SUMMARY"
+            released=passed
+            if [[ -n "$TAG" ]]; then
+              "$RUNNER_TEMP/release-src/scripts/build-tests.sh" --jar "$RUNNER_TEMP"/release-jar/*.jar "$version" ||
+                released=failed
+            fi
+            # The next release must still build from main.
+            main=passed
+            scripts/build-tests.sh "$version" || main=failed
+
+            summary="Keycloak $version: released JAR $TAG $released, main sources $main"
+            echo "- $summary" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$released" == passed && "$main" == passed ]]; then
+              echo "$summary"
             else
-              echo "::error::Candidate version $version failed the integration tests."
-              echo "- Keycloak $version: failed" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::$summary"
               failed_versions+=("$version")
               result=failure
             fi
@@ -179,11 +211,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION_LABEL: ${{ steps.candidate.outputs.version_label }}
           BRANCH: ${{ steps.branch.outputs.branch }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |  # shell
           {
-            echo "\`scripts/build-tests.sh <version>\` (real integration tests via Keycloak's"
-            echo "test-framework, not a smoke test) passed against Keycloak $VERSION_LABEL using the"
-            echo "current \`main\` source, with no code changes."
+            echo "The integration tests (Keycloak's test-framework, not a smoke test) passed against"
+            echo "Keycloak $VERSION_LABEL, both for the JAR published in $TAG (with the tests of that tag)"
+            echo "and for the current \`main\` sources, with no code changes."
             echo
             echo "This adds all candidates to \`scripts/kc-versions.sh\`, bumps \`pom.xml\` to the highest"
             echo "supported version, and refreshes the"
@@ -209,14 +242,15 @@ jobs:
           failed_label=$(jq -r 'join(", ")' <<< "$FAILED_VERSIONS")
           {
             echo "All candidates were tested: $VERSION_LABEL."
-            echo "\`scripts/build-tests.sh <version>\` failed for Keycloak $failed_label using the"
-            echo "current \`main\` source - see #$ISSUE for details."
+            echo "The integration tests failed for Keycloak $failed_label - see #$ISSUE. The run summary"
+            echo "tells whether the published JAR, the \`main\` sources or both failed."
             echo
             echo "This branch already adds every candidate to \`scripts/kc-versions.sh\` and bumps"
-            echo "\`pom.xml\` to the highest supported version, so"
-            echo "CI is expected to stay red here until the incompatibility is actually fixed"
+            echo "\`pom.xml\` to the highest supported version. Fix the incompatibility here"
             echo "(runtime reflection if only a method signature changed, or drop the version"
             echo "while keeping \`scripts/kc-versions.sh\` contiguous if it can't be made to work)."
+            echo "If only the published JAR failed, a new release is enough: run CI on this branch"
+            echo "(\`gh workflow run ci.yml --ref $BRANCH\`) to set its version."
             echo
             echo "Merging this once fixed is a real code change, so it will automatically"
             echo "trigger a new release with the next patch version."
@@ -229,7 +263,7 @@ jobs:
             --body-file pr_body.md
 
       - name: Create check-runs
-        if: always()
+        if: always() && steps.branch.outputs.branch != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ job.status == 'success' && (steps.test.outputs.result || 'skipped') || job.status }}
