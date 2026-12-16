@@ -24,7 +24,7 @@
 
 set -euo pipefail
 
-SUPPORTED_KC_VERSIONS=("26.7.5" "26.8.2")
+SUPPORTED_KC_VERSIONS=("26.7.5" "26.8.3")
 
 list_patches() {
 	printf '%s\n' "${SUPPORTED_KC_VERSIONS[@]}"
