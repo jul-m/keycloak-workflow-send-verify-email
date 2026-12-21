@@ -54,7 +54,7 @@
         <project-version>0.2.0</project-version>
         <!-- Full Keycloak patch version (keycloak-parent/keycloak-test-framework-bom must
              match, see docs/CONTRIBUTING.md). It must equal the last entry of kc-versions.sh - scripts/check-pom-kc-versions-sync.sh enforces this. -->
-        <keycloak.version>26.8.2</keycloak.version>
+        <keycloak.version>26.8.4</keycloak.version>
         <build-suffix>-SNAPSHOT</build-suffix>
         <!-- Literal default required by the test-framework's Quarkus resolver, see docs/CONTRIBUTING.md.
              This is the extension's own semver; it never encodes the Keycloak version (see scripts/kc-versions.sh). -->
