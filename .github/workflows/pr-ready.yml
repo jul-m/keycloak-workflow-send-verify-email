@@ -2,9 +2,12 @@ name: Pull request ready
 
 # Opening a pull request or marking it ready pushes nothing, so CI is started again here to date the
 # changelog. Pushes to an already ready pull request are handled by ci.yml alone.
+# The paths filter keeps GitHub from creating a run for the kc-support pull requests opened by
+# new-keycloak-version.yml: runs of bot-created pull requests wait for a manual approval.
 on:
   pull_request:
     types: [opened, reopened, ready_for_review]
+    paths: [CHANGELOG.md]
 
 permissions:
   actions: write
