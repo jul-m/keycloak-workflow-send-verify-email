@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
 
 permissions:
-  checks: write
   contents: write
   pull-requests: read
+  statuses: write
 
 jobs:
   build-tests:
@@ -139,13 +139,15 @@ jobs:
           git commit -m "ci(versioning): date the changelog for $VERSION"
           git push origin "HEAD:$BRANCH"
 
-      - name: Create check-runs
+      # A commit status, not a check run: GitHub ignores the checks of workflow_dispatch runs for
+      # required status checks, and that event is how CI starts after a push made by a workflow.
+      - name: Report the required status
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.build-tests.outcome == 'success' && 'success' || 'failure' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |  # shell
-          # Create a check-run reporting the build and test result
-          CURRENT_SHA=$(git rev-parse HEAD)
-          gh api -X POST /repos/${{ github.repository }}/check-runs \
-            -F name="Build & Tests Results" -F head_sha=$CURRENT_SHA -F status=completed \
-            -F conclusion=$([ "${{ steps.build-tests.outcome }}" == "success" ] && echo "success" || echo "failure")
+          # Report the build and test result on the tested commit
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$(git rev-parse HEAD)" \
+            -f context="Build & Tests Results" -f state="$STATE" -f target_url="$RUN_URL"
